@@ -1,4 +1,5 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import field_validator
 from typing import List, Optional
 
 class Settings(BaseSettings):
@@ -9,7 +10,6 @@ class Settings(BaseSettings):
     RENDER: Optional[str] = None
     
     CORS_ORIGINS: List[str] = [
-        "null",
         "http://localhost:8000",
         "http://127.0.0.1:8000",
         "http://localhost:3000",
@@ -59,6 +59,21 @@ class Settings(BaseSettings):
         "yahoo.ca",
         "yahoo.com.au",
     ]
+
+    @field_validator("SECRET_KEY")
+    @classmethod
+    def validate_secret_key(cls, value: str) -> str:
+        if len(value) < 32:
+            raise ValueError("SECRET_KEY must contain at least 32 characters.")
+        return value
+
+    @field_validator("CORS_ORIGINS")
+    @classmethod
+    def validate_cors_origins(cls, value: List[str]) -> List[str]:
+        cleaned = [origin.rstrip("/") for origin in value if origin.strip()]
+        if "*" in cleaned:
+            raise ValueError("Wildcard CORS origins are not allowed.")
+        return cleaned
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
