@@ -70,13 +70,20 @@ class UserRegister(BaseModel):
 
 
 class UserLogin(BaseModel):
-    email:    EmailStr
-    password: str
+    email: EmailStr
+    password: str = Field(..., min_length=8, max_length=128)
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_bytes(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Password must not exceed 72 UTF-8 bytes.")
+        return value
 
 
 class OAuthLogin(BaseModel):
-    id_token: str = Field(..., min_length=20)
-    provider: str = "auth0"
+    id_token: str = Field(..., min_length=20, max_length=8192)
+    provider: Literal["auth0"] = "auth0"
 
 
 class TokenResponse(BaseModel):
