@@ -377,6 +377,16 @@ def update_issue(
 
         if not existing:
             raise HTTPException(status_code=404, detail="Issue not found.")
+        if role not in ("admin", "authority", "citizen"):
+            raise HTTPException(status_code=403, detail="Your role cannot modify civic issues.")
+        if role == "citizen":
+            if str(existing.get("reporter_id")) != current_user["sub"]:
+                raise HTTPException(status_code=403, detail="You can only edit issues you submitted.")
+            allowed_citizen_fields = {"title", "description", "location", "address", "latitude", "longitude", "category", "subcategory"}
+            if set(fields) - allowed_citizen_fields:
+                raise HTTPException(status_code=403, detail="Citizens may only edit complaint details.")
+            if existing["status"] in ("resolved", "archived"):
+                raise HTTPException(status_code=409, detail="Closed issues cannot be edited.")
         if role == "authority":
             if str(existing.get("assigned_authority_id")) != current_user["sub"]:
                 raise HTTPException(status_code=403, detail="You can only update issues assigned to you.")
