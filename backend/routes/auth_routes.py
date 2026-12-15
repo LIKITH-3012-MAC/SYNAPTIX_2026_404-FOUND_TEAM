@@ -383,7 +383,7 @@ def oauth_login(request: Request, payload: OAuthLogin, background_tasks: Backgro
                 if user.get("auth_provider") not in ("database", "auth0"):
                     raise HTTPException(status_code=409, detail="This account is linked to another sign-in provider.")
                 cursor.execute(
-                    "UPDATE users SET auth_provider = 'auth0', auth_provider_id = %s, profile_picture = COALESCE(%s, profile_picture) WHERE id = %s",
+                    "UPDATE users SET auth_provider_id = %s, profile_picture = COALESCE(%s, profile_picture) WHERE id = %s",
                     (provider_id, picture, user["id"])
                 )
             else:
