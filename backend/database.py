@@ -63,6 +63,14 @@ def init_pool():
 # ─────────────────────────────────────────────
 # Database Context Manager
 # ─────────────────────────────────────────────
+def close_connection_pool():
+    """Close all pooled PostgreSQL connections during application shutdown."""
+    global connection_pool
+    if connection_pool is not None:
+        connection_pool.closeall()
+        connection_pool = None
+
+
 @contextmanager
 def get_db():
     """
