@@ -31,10 +31,8 @@ except ImportError:
 # ----------------------------------------------------
 # 1. VAPID Keypair Management
 # ----------------------------------------------------
-VAPID_CLAIMS_SUB = os.getenv(
-    "VAPID_CLAIMS_SUB",
-    os.getenv("VAPID_CLAIMS_EMAIL", "mailto:admin@resolvit-ai.online")
-)
+_claims_contact = os.getenv("VAPID_CLAIMS_SUB") or os.getenv("VAPID_CLAIMS_EMAIL") or "admin@resolvit-ai.online"
+VAPID_CLAIMS_SUB = _claims_contact if _claims_contact.startswith("mailto:") else f"mailto:{_claims_contact}"
 
 _vapid_keys_cache = None
 
@@ -128,7 +126,7 @@ def send_single_push(
     """
     endpoint = subscription_info.get("endpoint", "")
     parsed = urlparse(endpoint)
-    allowed_hosts = ("fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com", "wns.windows.com")
+    allowed_hosts = ("fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com", "wns.windows.com", "notify.windows.com")
     hostname = (parsed.hostname or "").lower()
     if parsed.scheme != "https" or not any(hostname == host or hostname.endswith("." + host) for host in allowed_hosts):
         return {"success": False, "status_code": 400, "message": "Unapproved push endpoint."}
