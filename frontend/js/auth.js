@@ -73,7 +73,8 @@ const Auth = {
             const base = typeof BASE_URL !== "undefined" ? BASE_URL : (window.BASE_URL || "");
             fetch(`${base}/api/auth/logout`, {
                 method: "POST",
-                headers: { Authorization: `Bearer ${token}` }
+                headers: { Authorization: `Bearer ${token}` },
+                keepalive: true
             }).catch(() => {});
         }
         localStorage.removeItem('resolvit_token');
