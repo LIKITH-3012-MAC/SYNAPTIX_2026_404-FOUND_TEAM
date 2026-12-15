@@ -251,6 +251,8 @@ def complete_signup(request: Request, payload: CompleteSignupRequest, background
                 return {"success": False, "message": "Account already exists with this email or username."}
             print(f"[SIGNUP-TRACE] user already exists false")
 
+            if len(payload.password.encode("utf-8")) > 72:
+                raise HTTPException(status_code=422, detail="Password must not exceed 72 UTF-8 bytes.")
             pwd_hash = hash_password(payload.password)
             
             # Check if this email is registered as an NGO or has an issue assignment
