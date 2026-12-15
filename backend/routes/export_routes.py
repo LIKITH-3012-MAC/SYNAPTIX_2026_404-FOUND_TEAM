@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from fpdf import FPDF
 from database import get_db
 from auth import get_current_user
+from core.security import limiter
 
 router = APIRouter()
 
@@ -105,6 +106,7 @@ def create_issue_pdf(issues, user):
 # ─────────────────────────────────────────────────────────────
 
 @router.get("/issues/csv")
+@limiter.limit("5/hour")
 async def export_issues_csv(
     status: Optional[str] = None,
     category: Optional[str] = None,
@@ -191,6 +193,7 @@ async def export_issues_pdf(
     )
 
 @router.get("/issue/{issue_id}/pdf")
+@limiter.limit("5/hour")
 async def export_single_issue_pdf(
     issue_id: str,
     current_user: dict = Depends(get_current_user)
