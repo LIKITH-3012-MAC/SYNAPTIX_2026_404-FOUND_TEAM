@@ -3,9 +3,12 @@ import requests
 import json
 import time
 import traceback
+import logging
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone
 from database import get_db
+
+logger = logging.getLogger(__name__)
 
 # ── Config (Strict Environment Validation) ─────────────────────────
 RESEND_API_KEY    = os.getenv("RESEND_API_KEY")
