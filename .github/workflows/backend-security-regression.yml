@@ -57,6 +57,8 @@ jobs:
       - name: Apply database schema and tracked migrations
         run: |
           PYTHONPATH=backend python -c "from database import execute_schema; execute_schema()"
+      - name: Import FastAPI application and validate route registration
+        run: PYTHONPATH=backend python -c "import app; print(f'Registered {len(app.app.routes)} routes')"
       - name: Compile backend Python files
         run: python -m compileall -q backend
       - name: Check modified frontend JavaScript
