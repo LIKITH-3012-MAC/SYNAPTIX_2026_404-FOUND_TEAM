@@ -1,6 +1,7 @@
 import string
 import random
-from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, Request
+from core.security import limiter
 from typing import List
 from datetime import datetime, timezone
 from models import (
@@ -31,7 +32,8 @@ def _serialize_report(row: dict) -> dict:
     return r
 
 @router.post("/reports", response_model=ReportResponse, tags=["Care Reports"])
-def create_report(payload: ReportCreate, current_user: dict = Depends(require_roles("citizen", "admin", "ngo"))):
+@limiter.limit("10/minute")
+def create_report(request: Request, payload: ReportCreate, current_user: dict = Depends(require_roles("citizen", "admin", "ngo"))):
     try:
         with get_db() as cursor:
             code = generate_complaint_code()
