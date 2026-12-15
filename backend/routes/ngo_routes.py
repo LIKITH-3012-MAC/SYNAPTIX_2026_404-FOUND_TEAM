@@ -92,8 +92,10 @@ def create_ngo(payload: NGOCreate, current_user: dict = Depends(require_roles("a
                 (payload.name, ngo_slug, payload.description, payload.specialization, payload.contact_name, payload.contact_email, payload.contact_phone, payload.operating_region, payload.district, payload.address, payload.is_active, current_user["sub"])
             )
             return _serialize_ngo(cursor.fetchone())
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Failed to create NGO: {e}")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=500, detail="Unable to create NGO.")
 
 @router.patch("/admin/ngos/{ngo_id}", response_model=NGOResponse)
 def update_ngo(ngo_id: str, payload: NGOUpdate, current_user: dict = Depends(require_roles("admin"))):
@@ -218,13 +220,15 @@ def create_ngo_officer(
                         role_within_ngo=payload.role_within_ngo or "Lead Officer"
                     )
                 except Exception as email_err:
-                    print(f"[EMAIL-ERROR] Failed to send officer appointment email: {email_err}")
+                    print("[EMAIL-ERROR] Officer appointment email could not be scheduled.")
 
             res = {**op, **u} if u else op
             return _serialize_operator(res)
             
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Failed to create officer: {e}")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=500, detail="Unable to create NGO officer.")
 
 
 @router.get("/admin/ngo-officers", response_model=List[NGOOperatorResponse])
