@@ -344,6 +344,13 @@ def update_assignment_status(
                 raise HTTPException(status_code=403, detail="Forbidden. Assignment email mismatch.")
             if assignment["status"] in ("Solved", "Rejected"):
                 raise HTTPException(status_code=409, detail="This assignment is already closed.")
+            allowed_transitions = {
+                "Assigned": {"Accepted", "In Progress", "Rejected"},
+                "Accepted": {"In Progress", "Solved", "Rejected"},
+                "In Progress": {"Solved", "Rejected"},
+            }
+            if new_status not in allowed_transitions.get(assignment["status"], set()):
+                raise HTTPException(status_code=409, detail="Invalid NGO assignment status transition.")
 
             issue_uuid = assignment["issue_id"]
             new_status = payload.status
