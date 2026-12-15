@@ -183,17 +183,19 @@ def create_issue(
                     name = user["full_name"] or user["username"] or "Citizen"
                     send_issue_creation_email(background_tasks, to_email, name, issue_data)
         except Exception as mail_err:
-            print(f"[EMAIL-INIT-ERR] Failed to schedule issue creation email: {mail_err}")
+            print("[EMAIL-INIT-ERR] Issue confirmation email could not be scheduled.")
         
         return {
             "success": True,
             "message": "Issue created successfully via production pipeline",
             "data": _serialize_issue(issue_data, show_email=True)
         }
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Issue creation failed.")
+        raise HTTPException(status_code=500, detail="Unable to create issue.")
 
     return {
         "success": True,
@@ -490,7 +492,7 @@ def update_issue(
                     updated_by_name=admin_name
                 )
     except Exception as e:
-        print(f"[EMAIL ERR] {e}")
+        print("[EMAIL] Issue update notification could not be scheduled.")
 
     return {
         "success": True,
