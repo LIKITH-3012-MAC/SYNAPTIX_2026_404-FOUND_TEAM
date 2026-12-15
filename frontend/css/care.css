@@ -19,7 +19,8 @@ body.care-mode {
 
 #care-app {
   display: flex;
-  width: 100vw;
+  width: 100%;
+  min-width: 0;
   height: 100dvh;
 }
 
@@ -247,9 +248,10 @@ body.care-mode {
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
 }
 
-.care-grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 24px; }
-.care-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
-.care-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px; }
+.care-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+.care-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
+.care-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; }
+.care-grid-2 > *, .care-grid-3 > *, .care-grid-4 > * { min-width: 0; }
 
 /* KPI Tiles */
 .care-kpi-tile {
@@ -485,10 +487,12 @@ body.care-mode {
 /* Specialized Views layout */
 .split-view {
   display: grid;
-  grid-template-columns: 350px 1fr;
+  grid-template-columns: minmax(0, 350px) minmax(0, 1fr);
   gap: 24px;
   height: calc(100dvh - 140px);
+  min-width: 0;
 }
+.split-view > * { min-width: 0; }
 
 .side-panel-scroll {
   overflow-y: auto;
@@ -622,6 +626,7 @@ body.care-mode {
 /* --- PREMIUM TABLE STYLING --- */
 .care-table-wrapper {
   margin-top: 24px;
+  min-width: 0;
   background: rgba(15, 23, 42, 0.4);
   backdrop-filter: blur(12px);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -633,6 +638,7 @@ body.care-mode {
 
 .care-table {
   width: 100%;
+  min-width: 640px;
   border-collapse: separate;
   border-spacing: 0;
   text-align: left;
@@ -668,6 +674,7 @@ body.care-mode {
 
 .table-responsive {
   width: 100%;
+  min-width: 0;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
 }

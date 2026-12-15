@@ -146,6 +146,8 @@
         .controls-overlay {
             bottom: 30px;
             left: 30px;
+            right: 30px;
+            width: auto;
             display: flex;
             gap: 20px;
         }
@@ -176,7 +178,81 @@
         .back-btn {
             top: 30px;
             right: 30px;
+            width: auto;
             pointer-events: auto;
+        }
+
+        .controls-overlay > *,
+        .stat-card {
+            min-width: 0;
+        }
+
+        @media (max-width: 768px) {
+            .header-overlay {
+                top: 12px;
+                left: 12px;
+                right: 120px;
+                width: auto;
+            }
+
+            .header-bg {
+                max-width: 100%;
+                box-sizing: border-box;
+                padding: 12px 16px;
+            }
+
+            .header-title {
+                flex-wrap: wrap;
+            }
+
+            .back-btn {
+                top: 12px;
+                right: 12px;
+                max-width: 108px;
+            }
+
+            .controls-overlay {
+                left: 12px;
+                right: 12px;
+                bottom: 12px;
+                width: auto;
+                flex-wrap: wrap;
+                gap: 8px;
+            }
+
+            .stat-card {
+                flex: 1 1 140px;
+                padding: 12px 16px;
+            }
+        }
+
+        @media (max-width: 480px) {
+            .header-overlay {
+                right: 104px;
+                left: 8px;
+                top: 8px;
+            }
+
+            .header-bg {
+                padding: 10px 12px;
+            }
+
+            .back-btn {
+                top: 8px;
+                right: 8px;
+                max-width: 96px;
+            }
+
+            .controls-overlay {
+                left: 8px;
+                right: 8px;
+                bottom: 8px;
+            }
+
+            .stat-card {
+                flex-basis: 120px;
+                padding: 10px 12px;
+            }
         }
     </style>
 

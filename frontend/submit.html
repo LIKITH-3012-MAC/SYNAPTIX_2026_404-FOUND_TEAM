@@ -76,6 +76,60 @@
   
   <style>
     .page-header { padding-top: 100px; padding-bottom: 20px; }
+
+    /* Keep the existing wizard geometry inside narrow viewports. */
+    .wizard-progress-container,
+    .wizard-step-panel,
+    .wizard-step-panel > .card {
+        min-width: 0;
+    }
+
+    .form-row {
+        min-width: 0;
+    }
+
+    .form-row > * {
+        min-width: 0;
+    }
+
+    .wizard-footer {
+        flex-wrap: wrap;
+    }
+
+    @media (max-width: 640px) {
+        .form-row {
+            grid-template-columns: minmax(0, 1fr) !important;
+            gap: 16px !important;
+        }
+
+        .wizard-footer {
+            justify-content: stretch;
+        }
+
+        .wizard-footer > button {
+            flex: 1 1 140px;
+            white-space: normal;
+        }
+
+        .priority-dashboard-card {
+            gap: 20px;
+        }
+
+        .dial-info {
+            min-width: 0;
+            width: 100%;
+        }
+
+        .dial-breakdown {
+            grid-template-columns: minmax(0, 1fr);
+        }
+
+        .wizard-step-node-label {
+            max-width: 70px;
+            white-space: normal;
+            text-align: center;
+        }
+    }
     
     /* Stepper Wizard Styles */
     .wizard-progress-container {
