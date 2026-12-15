@@ -157,7 +157,7 @@ def create_issue(
     request: Request,
     payload: IssueCreate,
     background_tasks: BackgroundTasks,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_roles("citizen", "admin", "authority"))
 ):
     """
     Create a new civic issue using the production-grade WorkflowEngine.
