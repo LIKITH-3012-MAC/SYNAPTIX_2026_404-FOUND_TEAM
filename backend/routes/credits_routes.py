@@ -100,7 +100,7 @@ def upvote_issue_and_reward(issue_id: str, current_user: dict = Depends(get_curr
     """Record one upvote per account using a database-enforced unique key."""
     user_id = current_user["sub"]
     with get_db() as cursor:
-        cursor.execute("SELECT id, title, visibility FROM issues WHERE id = %s", (issue_id,))
+        cursor.execute("SELECT id, title, visibility, reporter_id FROM issues WHERE id = %s", (issue_id,))
         issue = cursor.fetchone()
         if not issue or (issue["visibility"] != "public" and str(issue.get("reporter_id", "")) != user_id):
             raise HTTPException(status_code=404, detail="Issue not found.")
