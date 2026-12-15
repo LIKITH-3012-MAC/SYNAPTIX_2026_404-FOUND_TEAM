@@ -28,15 +28,20 @@ DATASETS = {
             SELECT 
                 i.id, i.tracking_id, i.title, i.description, i.category, i.subcategory, 
                 i.status, i.urgency, i.priority_score, i.impact_scale, i.safety_risk_probability,
-                i.city, i.district, i.ward, i.location_text, i.latitude, i.longitude,
+                NULL::text AS city, i.district, i.ward, i.address AS location_text, i.latitude, i.longitude,
                 u.full_name as citizen_name, u.email as citizen_email,
-                a.full_name as assigned_authority, n.name as assigned_ngo,
+                a.full_name as assigned_authority, NULL::text as assigned_ngo,
                 i.created_at, i.updated_at, i.resolved_at,
-                i.escalation_level, i.sla_status, i.resolution_summary, i.latest_admin_note
+                i.escalation_level,
+                CASE
+                    WHEN i.sla_expires_at IS NULL THEN 'not_set'
+                    WHEN i.sla_expires_at < NOW() AND i.status != 'resolved' THEN 'breached'
+                    ELSE 'on_track'
+                END AS sla_status,
+                i.resolution_note AS resolution_summary, NULL::text AS latest_admin_note
             FROM issues i
             LEFT JOIN users u ON i.reporter_id = u.id
             LEFT JOIN users a ON i.assigned_authority_id = a.id
-            LEFT JOIN ngos n ON i.assigned_ngo_id = n.id
         """,
         "columns": [
             "id", "tracking_id", "title", "description", "category", "subcategory", 
@@ -214,8 +219,8 @@ def export_csv(
     elif type == "email_logs": prefix = ""
     
     if city and type in ["issues"]:
-        conditions.append(f"{prefix}city = %s")
-        params.append(city)
+        conditions.append(f"{prefix}address ILIKE %s")
+        params.append(f"%{city}%")
     if district and type in ["issues", "care_reports"]:
         conditions.append(f"{prefix}district = %s")
         params.append(district)
@@ -231,7 +236,7 @@ def export_csv(
     if authority_id and type == "issues":
         conditions.append(f"{prefix}assigned_authority_id = %s")
         params.append(authority_id)
-    if ngo_id and type in ["issues", "care_reports", "volunteers"]:
+    if ngo_id and type in ["care_reports", "volunteers"]:
         conditions.append(f"{prefix}assigned_ngo_id = %s" if type != "volunteers" else f"{prefix}ngo_id = %s")
         params.append(ngo_id)
     if date_from:
@@ -312,7 +317,7 @@ def export_csv(
                 "INSERT INTO admin_audit_logs (admin_id, entity_type, action, new_value) VALUES (%s, %s, %s, %s)",
                 (current_admin["sub"], "csv_export", "admin_csv_exported", Json(audit_metadata))
             )
-        raise HTTPException(status_code=500, detail=f"Database query failed: {e}")
+        raise HTTPException(status_code=500, detail="Export could not be generated. Please retry or contact an administrator.")
 
     # Generate CSV content
     def generate_csv():
@@ -340,7 +345,11 @@ def export_csv(
                 elif isinstance(val, dict) or isinstance(val, list):
                     row_data.append(json.dumps(val))
                 else:
-                    row_data.append(str(val))
+                    text_value = str(val)
+                    # Prevent spreadsheet formula injection in user-controlled text fields.
+                    if text_value.lstrip().startswith(("=", "+", "-", "@", "\t", "\r")):
+                        text_value = "'" + text_value
+                    row_data.append(text_value)
             writer.writerow(row_data)
             yield output.getvalue()
             output.seek(0)
@@ -352,8 +361,10 @@ def export_csv(
     if status: filter_suffix += f"_{status}"
     if resolved_only: filter_suffix += "_resolved"
     
+    import re
+    safe_suffix = re.sub(r"[^A-Za-z0-9_-]", "_", filter_suffix)[:60]
     timestamp = datetime.now().strftime("%Y%m%d_%H%M")
-    filename = f"resolvit_{type}{filter_suffix}_{timestamp}.csv"
+    filename = f"resolvit_{type}{safe_suffix}_{timestamp}.csv"
     
     return StreamingResponse(
         generate_csv(),
