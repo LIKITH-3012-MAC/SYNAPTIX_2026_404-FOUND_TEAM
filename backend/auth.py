@@ -32,8 +32,16 @@ def hash_password(plain: str) -> str:
 
 
 def verify_password(plain: str, hashed: str) -> bool:
-    """Verify a plaintext password against a bcrypt hash."""
-    return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
+    """Verify a plaintext password against a bcrypt hash without leaking format errors."""
+    try:
+        if not isinstance(plain, str) or not isinstance(hashed, str):
+            return False
+        encoded = plain.encode("utf-8")
+        if len(encoded) > 72:
+            return False
+        return bcrypt.checkpw(encoded, hashed.encode("utf-8"))
+    except (ValueError, TypeError, AttributeError):
+        return False
 
 
 # ── Password Reset Token Utilities ───────────────────────────
