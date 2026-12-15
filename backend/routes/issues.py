@@ -231,7 +231,8 @@ def list_issues(
         params.append(current_user["sub"])
         conditions.append("COALESCE(i.is_archived, FALSE) = FALSE")
     else:
-        conditions.append("i.visibility = 'public'")
+        conditions.append("(i.visibility = 'public' OR i.reporter_id = %s)")
+        params.append(current_user["sub"])
         conditions.append("COALESCE(i.is_archived, FALSE) = FALSE")
         conditions.append("COALESCE(i.is_fake, FALSE) = FALSE")
 
