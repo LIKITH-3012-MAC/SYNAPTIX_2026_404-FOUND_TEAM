@@ -368,11 +368,19 @@ def update_issue(
     # ═══════════════════════════════════════════════════════════
     with get_db() as cursor:
         # 1. FETCH existing issue (same cursor/transaction)
-        cursor.execute("SELECT * FROM issues WHERE id = %s", (issue_id,))
+        cursor.execute("SELECT * FROM issues WHERE id = %s FOR UPDATE", (issue_id,))
         existing = cursor.fetchone()
 
         if not existing:
             raise HTTPException(status_code=404, detail="Issue not found.")
+        if role == "authority":
+            if str(existing.get("assigned_authority_id")) != current_user["sub"]:
+                raise HTTPException(status_code=403, detail="You can only update issues assigned to you.")
+            allowed_authority_fields = {"status", "resolution_note", "resolution_proof_url"}
+            if set(fields) - allowed_authority_fields:
+                raise HTTPException(status_code=403, detail="Authorities may only update status and resolution details.")
+            if existing["status"] in ("resolved", "archived"):
+                raise HTTPException(status_code=409, detail="Closed issues cannot be changed by authorities.")
 
         # 2. Detect resolution transition
         is_resolving = (
@@ -424,18 +432,15 @@ def update_issue(
         reporter_id = str(existing["reporter_id"])
         
         if is_resolving:
-            # award_credits handles both points update AND activity ledger in one go
-            try:
-                award_credits(
-                    user_id=reporter_id,
-                    issue_id=issue_id,
-                    action_type="issue_resolved",
-                    points=50,
-                    description=f"Issue resolved: {existing['title'][:60]}",
-                    cursor=cursor
-                )
-            except Exception as e:
-                print(f"[REWARD ERR] {e}")
+            # Reward cache and ledger are part of this same transaction.
+            award_credits(
+                user_id=reporter_id,
+                issue_id=issue_id,
+                action_type="issue_resolved",
+                points=50,
+                description=f"Issue resolved: {existing['title'][:60]}",
+                cursor=cursor
+            )
         else:
             # For non-resolving updates, we still log to activity ledger (sans points)
             cursor.execute(
@@ -452,18 +457,19 @@ def update_issue(
                 )
             )
 
-    # Post-transaction: Recalculate priority (separate transaction is fine)
+        # Keep the audit record in the same transaction as the issue update.
+        log_event(
+            issue_id=issue_id,
+            event_type="updated",
+            actor_id=current_user["sub"],
+            old_value={k: str(existing.get(k, "")) for k in fields if k in existing},
+            new_value={k: str(v) for k, v in fields.items()},
+            cursor=cursor,
+        )
+
+    # Priority recalculation is safe after the atomic state transition.
     from services.priority import recalculate_issue_priority
     recalculate_issue_priority(issue_id)
-
-    # Post-transaction: Blockchain audit log
-    log_event(
-        issue_id=issue_id,
-        event_type="updated",
-        actor_id=current_user["sub"],
-        old_value={k: str(existing.get(k, "")) for k in fields if k in existing},
-        new_value={k: str(v) for k, v in fields.items()}
-    )
     
     # ── EMAIL NOTIFICATION ──
     try:
