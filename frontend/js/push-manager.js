@@ -11,6 +11,17 @@
   const PROMPT_DISMISS_KEY = 'resolvit_push_prompt_dismissed';
   let cachedVapidPublicKey = null;
 
+  function backendUrl(path) {
+    const base = typeof BASE_URL !== "undefined" ? BASE_URL : (window.BASE_URL || "");
+    return `${base}${path}`;
+  }
+
+  function authHeaders() {
+    const token = localStorage.getItem("resolvit_token");
+    if (!token) throw new Error("Please sign in before enabling push notifications.");
+    return { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
+  }
+
   // ----------------------------------------------------
   // 1. Helpers & Base64 Key Conversion
   // ----------------------------------------------------
@@ -53,19 +64,17 @@
     if (cachedVapidPublicKey) return cachedVapidPublicKey;
 
     try {
-      const response = await fetch('/api/push/vapid-public-key');
+      const response = await fetch(backendUrl('/api/push/vapid-public-key'));
       const data = await response.json();
       if (data && data.public_key) {
         cachedVapidPublicKey = data.public_key;
         return cachedVapidPublicKey;
       }
     } catch (err) {
-      console.warn('[PUSH-CLIENT] Failed to fetch VAPID key from backend, using fallback:', err);
+      console.warn('[PUSH-CLIENT] Failed to fetch VAPID key from backend:', err);
     }
 
-    // Fallback VAPID key
-    cachedVapidPublicKey = "BEl62iUYgUivxIkv69yViEuiBIa45-66tV-V9N9Gf9vK2P4M9S8_z8YwV9zQ_7V9_W9G_vK9P4M9S8_z8YwV9zQ";
-    return cachedVapidPublicKey;
+    throw new Error("Push notifications are not configured on the server.");
   }
 
   // ----------------------------------------------------
@@ -108,21 +117,18 @@
       }
 
       const subJson = subscription.toJSON();
-      console.log('4. Subscription Object:', subJson);
-
-      const userRole = (window.Auth && window.Auth.getRole) ? window.Auth.getRole() : 'citizen';
+      console.log('4. Browser push subscription acquired.');
 
       // Register subscription with backend
-      const res = await fetch('/api/push/subscribe', {
+      const res = await fetch(backendUrl('/api/push/subscribe'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders(),
         body: JSON.stringify({
           endpoint: subJson.endpoint,
           keys: {
             p256dh: subJson.keys.p256dh,
             auth: subJson.keys.auth
           },
-          user_role: userRole,
           device_type: /Mobile|Android|iPhone/i.test(navigator.userAgent) ? 'mobile' : 'desktop'
         })
       });
@@ -160,9 +166,9 @@
         const subJson = subscription.toJSON();
         
         // Notify backend
-        fetch('/api/push/unsubscribe', {
+        fetch(backendUrl('/api/push/unsubscribe'), {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authHeaders(),
           body: JSON.stringify({ endpoint: subJson.endpoint })
         }).catch(e => console.warn('[PUSH-CLIENT] Backend unsubscribe warn:', e));
 
@@ -203,9 +209,9 @@
       console.log('2. Service Worker Ready:', registration.active ? 'Active' : 'Installing');
       console.log('3. Subscription Object:', subscription ? subscription.toJSON() : null);
 
-      const response = await fetch('/api/push/send-test', {
+      const response = await fetch(backendUrl('/api/push/send-test'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders(),
         body: JSON.stringify({ endpoint: endpoint })
       });
 
