@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from typing import List, Optional, Literal
 
 from database import get_db
-from auth import get_current_user, get_optional_current_user
+from auth import get_current_user, get_optional_current_user, require_roles
 from core.security import limiter
 from services.ai_service import stream_groq_chat
 from services.workflow_engine import WorkflowEngine
@@ -66,7 +66,7 @@ async def process_chat(
 def chat_complaint_intake(
     payload: IssueCreate,
     background_tasks: BackgroundTasks,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_roles("citizen"))
 ):
     """
     Processes a structured complaint sent from the Copilot.
