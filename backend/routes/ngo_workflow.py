@@ -119,8 +119,13 @@ def assign_issue_to_ngo(
 
     except HTTPException as he:
         raise he
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database or system error: {e}")
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 
 @router.get("/admin/assignments")
@@ -159,8 +164,13 @@ def get_all_assignments(current_user: dict = Depends(require_roles("admin"))):
                     item["updated_at"] = item["updated_at"].isoformat()
                 results.append(item)
             return results
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 
 @router.get("/admin/issues/{issue_id}/updates")
@@ -199,8 +209,13 @@ def get_issue_updates(
                     item["created_at"] = item["created_at"].isoformat()
                 results.append(item)
             return results
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 # ─────────────────────────────────────────────────────────────
 # NGO ENDPOINTS
@@ -244,8 +259,13 @@ def get_my_assignments(current_user: dict = Depends(require_roles("ngo"))):
                     item["updated_at"] = item["updated_at"].isoformat()
                 results.append(item)
             return results
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 
 @router.post("/ngo/assignments/{assignment_id}/mark-seen", response_model=MessageResponse)
@@ -285,8 +305,13 @@ def mark_assignment_seen(
         return MessageResponse(success=True, message="Assignment successfully marked as seen.")
     except HTTPException as he:
         raise he
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 
 @router.put("/ngo/assignments/{assignment_id}/status", response_model=MessageResponse)
@@ -368,5 +393,10 @@ def update_assignment_status(
 
     except HTTPException as he:
         raise he
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
