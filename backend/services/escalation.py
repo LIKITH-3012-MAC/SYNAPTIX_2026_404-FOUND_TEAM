@@ -63,7 +63,9 @@ def run_escalation_check():
                 """SELECT id, title, status, reporter_id, assigned_authority_id,
                           escalation_level, sla_expires_at, category
                    FROM issues
-                   WHERE status NOT IN ('resolved')
+                   WHERE status NOT IN ('resolved', 'archived')
+                     AND COALESCE(is_archived, FALSE) = FALSE
+                     AND COALESCE(escalation_level, 0) < 3
                      AND sla_expires_at IS NOT NULL
                      AND sla_expires_at < NOW()
                    ORDER BY sla_expires_at ASC""",
@@ -86,9 +88,13 @@ def run_escalation_check():
                        SET status = %s,
                            escalation_level = %s,
                            updated_at = NOW()
-                       WHERE id = %s""",
-                    (new_status, new_level, issue_id)
+                       WHERE id = %s
+                         AND COALESCE(escalation_level, 0) = %s
+                         AND status NOT IN ('resolved', 'archived')""",
+                    (new_status, new_level, issue_id, current_level)
                 )
+                if cursor.rowcount != 1:
+                    continue
 
                 # Insert escalation record
                 reason = (
