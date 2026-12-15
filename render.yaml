@@ -13,8 +13,24 @@ services:
     buildCommand: "pip install --upgrade pip && pip install -r backend/requirements.txt"
     startCommand: "cd backend && uvicorn app:app --host 0.0.0.0 --port $PORT"
     envVars:
-      - key: CORS_ORIGINS
-        value: '["*"]'
+      - key: ACCESS_TOKEN_EXPIRE_HOURS
+        value: "1"
+      - key: AUTH0_DOMAIN
+        sync: false
+      - key: AUTH0_AUDIENCE
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_CLAIMS_EMAIL
+        sync: false
       - key: DATABASE_URL
         fromDatabase:
           name: resolvit-db
