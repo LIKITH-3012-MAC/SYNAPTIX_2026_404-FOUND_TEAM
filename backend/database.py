@@ -111,8 +111,8 @@ def get_db():
 # ─────────────────────────────────────────────
 def execute_schema():
     """
-    Initialize database schema and perform migrations (add missing columns).
-    Uses separate blocks to ensure one failing statement doesn't block the rest.
+    Apply the base schema and tracked idempotent DDL migrations.
+    Any failed operation aborts startup to prevent serving against a partial schema.
     """
     schema_path = os.path.join(
         os.path.dirname(__file__),
