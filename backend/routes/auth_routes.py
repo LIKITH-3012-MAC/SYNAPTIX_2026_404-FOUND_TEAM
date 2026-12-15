@@ -709,6 +709,12 @@ def reset_password(request: Request, payload: ResetPasswordRequest):
             "UPDATE password_reset_tokens SET used_at = NOW() WHERE id = %s",
             (token_row["id"],)
         )
+        cursor.execute(
+            """UPDATE password_reset_tokens
+               SET invalidated_at = NOW(), invalidated_reason = 'password_reset'
+               WHERE user_id = %s AND id <> %s AND used_at IS NULL AND invalidated_at IS NULL""",
+            (token_row["user_id"], token_row["id"])
+        )
 
     return {"success": True, "message": "Password has been reset successfully."}
 
