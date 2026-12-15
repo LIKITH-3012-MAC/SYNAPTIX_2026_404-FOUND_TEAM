@@ -96,7 +96,7 @@ def _log_email_attempt(log_id: Optional[str], recipient: str, subject: str, stat
                 cursor.execute(sql, tuple(vals))
                 return cursor.fetchone()["id"]
     except Exception as e:
-        print(f"[CRITICAL-DB] Failed to log email audit: {e}")
+        print("[CRITICAL-DB] Email audit write failed.")
         return None
 
 import resend
@@ -109,11 +109,11 @@ def dispatch_email_task(to_email: str, subject: str, html_content: str,
     THE BACKGROUND WORKER.
     Uses official Resend SDK with delivery auditing.
     """
-    print(f"[EMAIL-DISPATCH] ▶ START: to={to_email}, subject={subject[:60]}, template={template_name}")
+    print(f"[EMAIL-DISPATCH] Dispatch started for template={template_name}.")
     
     if not EMAIL_ENABLED:
         print(f"[EMAIL-DISPATCH] ⚠ EMAIL_ENABLED is False — skipping send (mock mode)")
-        print(f"[EMAIL-MOCK] {subject} -> {to_email}")
+        print("[EMAIL-MOCK] Email dispatch skipped in mock mode.")
         return
 
     # Initial Log Entry
@@ -139,7 +139,7 @@ def dispatch_email_task(to_email: str, subject: str, html_content: str,
     else:
         sender = f"RESOLVIT <{RESEND_FROM_EMAIL}>"
 
-    print(f"[EMAIL-DISPATCH] ✓ RESEND_CALLED (to: {to_email}, from: {sender})")
+    print("[EMAIL-DISPATCH] Resend provider request started.")
 
     try:
         params = {
@@ -164,7 +164,7 @@ def dispatch_email_task(to_email: str, subject: str, html_content: str,
             )
         else:
             error_msg = f"Unexpected response format: {response}"
-            print(f"[EMAIL-FAILURE] ✗ RESEND_FAILED: {error_msg}")
+            print("[EMAIL-FAILURE] Resend provider rejected the email request.")
             _log_email_attempt(log_id, to_email, subject, "failed", error=error_msg, issue_id=issue_id)
             
     except Exception as e:
@@ -653,13 +653,13 @@ def should_send_welcome_email(user_id: str) -> bool:
             )
             claimed = cursor.fetchone()
             if claimed:
-                print(f"[WELCOME-EMAIL] Slot claimed for user {user_id}")
+                print("[WELCOME-EMAIL] Welcome-email slot claimed.")
                 return True
             else:
-                print(f"[WELCOME-EMAIL] Already sent/claimed for user {user_id}, skipping")
+                print("[WELCOME-EMAIL] Welcome email already sent or claimed.")
                 return False
     except Exception as e:
-        print(f"[WELCOME-EMAIL] Error checking eligibility: {e}")
+        print("[WELCOME-EMAIL] Eligibility check failed.")
         return False
 
 
@@ -678,9 +678,9 @@ def mark_welcome_email_sent(user_id: str, message_id: Optional[str] = None):
                 """,
                 (message_id, user_id)
             )
-        print(f"[WELCOME-EMAIL] Marked sent for user {user_id} (msg_id: {message_id})")
+        print("[WELCOME-EMAIL] Delivery marked successful.")
     except Exception as e:
-        print(f"[CRITICAL-DB] Failed to mark welcome email sent: {e}")
+        print("[CRITICAL-DB] Could not persist welcome-email success.")
 
 
 def mark_welcome_email_failed(user_id: str, error: str):
@@ -695,9 +695,9 @@ def mark_welcome_email_failed(user_id: str, error: str):
                 """,
                 (user_id,)
             )
-        print(f"[WELCOME-EMAIL] Marked failed for user {user_id}: {error}")
+        print("[WELCOME-EMAIL] Delivery marked failed.")
     except Exception as e:
-        print(f"[CRITICAL-DB] Failed to mark welcome email failed: {e}")
+        print("[CRITICAL-DB] Could not persist welcome-email failure.")
 
 
 def _build_welcome_html(user_name: str, provider: str = "database") -> str:
@@ -791,10 +791,10 @@ def dispatch_welcome_email_task(user_id: str, to_email: str, user_name: str, pro
     Sends the welcome email via Resend with full audit trail and duplicate prevention.
     Called as a background task from auth routes.
     """
-    print(f"[WELCOME-EMAIL] dispatch_welcome_email_task started for {to_email} (user_id: {user_id}, provider: {provider})")
+    print(f"[WELCOME-EMAIL] Dispatch task started for provider={provider}.")
 
     if not EMAIL_ENABLED:
-        print(f"[WELCOME-EMAIL-MOCK] Welcome email to {to_email} (EMAIL_ENABLED=false)")
+        print("[WELCOME-EMAIL-MOCK] Welcome email skipped in mock mode.")
         mark_welcome_email_sent(user_id, "mock-disabled")
         return
 
@@ -824,7 +824,7 @@ def dispatch_welcome_email_task(user_id: str, to_email: str, user_name: str, pro
 
     for attempt in range(max_retries + 1):
         if attempt > 0:
-            print(f"[WELCOME-EMAIL-RETRY] Attempt {attempt} for {to_email} after {backoff_seconds[attempt-1]}s")
+            print(f"[WELCOME-EMAIL-RETRY] Attempt {attempt} after {backoff_seconds[attempt-1]}s.")
             time.sleep(backoff_seconds[attempt - 1])
             _log_email_attempt(log_id, to_email, subject, "retrying", retry_count=attempt)
 
@@ -849,14 +849,14 @@ def dispatch_welcome_email_task(user_id: str, to_email: str, user_name: str, pro
                 except:
                     pass
 
-                print(f"[WELCOME-EMAIL-SUCCESS] Sent to {to_email} (resend_id: {resend_msg_id})")
+                print("[WELCOME-EMAIL-SUCCESS] Provider accepted welcome email.")
                 _log_email_attempt(log_id, to_email, subject, "sent", success=True, response_body=resp_text, retry_count=attempt)
                 mark_welcome_email_sent(user_id, resend_msg_id)
                 return  # SUCCESS
 
             else:
                 last_err = f"HTTP {response.status_code}: {resp_text}"
-                print(f"[WELCOME-EMAIL-FAILURE] {last_err}")
+                print("[WELCOME-EMAIL-FAILURE] Provider rejected welcome email.")
                 # 4xx errors (except 429) should not be retried
                 if 400 <= response.status_code < 500 and response.status_code != 429:
                     _log_email_attempt(log_id, to_email, subject, "failed", error=last_err, retry_count=attempt)
@@ -865,7 +865,7 @@ def dispatch_welcome_email_task(user_id: str, to_email: str, user_name: str, pro
 
         except Exception as e:
             last_err = str(e)
-            print(f"[WELCOME-EMAIL-ERROR] {last_err}")
+            print("[WELCOME-EMAIL-ERROR] Welcome-email dispatch failed.")
 
     # All attempts exhausted
     _log_email_attempt(log_id, to_email, subject, "failed", error=last_err, retry_count=max_retries)
@@ -881,7 +881,7 @@ def trigger_welcome_email(background_tasks, user_id: str, email: str, name: str,
     if not should_send_welcome_email(user_id):
         return  # Already sent or claimed
 
-    print(f"[WELCOME-EMAIL] Scheduling background dispatch for {email}")
+    print("[WELCOME-EMAIL] Scheduling background dispatch.")
     background_tasks.add_task(dispatch_welcome_email_task, str(user_id), email, name, provider)
 
 
