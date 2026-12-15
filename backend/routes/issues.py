@@ -17,6 +17,7 @@ from typing import Optional
 from models import IssueCreate, IssueUpdate, IssueResponse, MessageResponse, DataResponse
 from database import get_db
 from auth import get_current_user, require_roles
+from core.security import limiter
 from services.priority import calculate_priority, predict_sla_breach_risk
 from services.clustering import attempt_clustering
 from services.blockchain import log_event
@@ -102,6 +103,7 @@ def _serialize_issue(row: dict, show_email: bool = False) -> dict:
 
 # ── UPLOAD ────────────────────────────────────────────────────
 @router.post("/upload", response_model=dict)
+@limiter.limit("10/hour")
 async def upload_image(request: Request, file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
     """Upload image to PostgreSQL BLOB store and return a permanent URL."""
     MAX_IMAGE_SIZE = 5 * 1024 * 1024  # 5MB
@@ -150,7 +152,9 @@ async def upload_image(request: Request, file: UploadFile = File(...), current_u
 
 # ── CREATE ────────────────────────────────────────────────────
 @router.post("", status_code=201, response_model=DataResponse[IssueResponse])
+@limiter.limit("10/minute")
 def create_issue(
+    request: Request,
     payload: IssueCreate,
     background_tasks: BackgroundTasks,
     current_user: dict = Depends(get_current_user)
