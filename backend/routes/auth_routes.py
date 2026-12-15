@@ -277,7 +277,7 @@ def complete_signup(payload: CompleteSignupRequest, background_tasks: Background
             "user_id": str(user_id)
         }
     except Exception as e:
-        print(f"[SIGNUP-FAILURE] exception details: {e}")
+        print("[SIGNUP-FAILURE] Account creation failed.")
         return {
             "success": False,
             "message": "Unable to create account."
