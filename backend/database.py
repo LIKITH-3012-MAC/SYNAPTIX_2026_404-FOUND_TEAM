@@ -586,6 +586,20 @@ def execute_schema():
         """,
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0;",
         """
+        CREATE TABLE IF NOT EXISTS audit_logs (
+            id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+            issue_id UUID NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+            event_type VARCHAR(64) NOT NULL,
+            actor_id UUID REFERENCES users(id) ON DELETE SET NULL,
+            old_value JSONB,
+            new_value JSONB,
+            hash CHAR(64) NOT NULL,
+            previous_hash CHAR(64) NOT NULL,
+            timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_audit_logs_issue_timestamp ON audit_logs (issue_id, timestamp, id);",
+        """
         CREATE TABLE IF NOT EXISTS issue_upvotes (
             user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             issue_id UUID NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
