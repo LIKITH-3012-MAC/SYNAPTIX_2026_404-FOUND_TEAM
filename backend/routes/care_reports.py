@@ -128,7 +128,7 @@ def admin_get_report(report_id: str, current_user: dict = Depends(require_roles(
 def update_report_status(report_id: str, payload: ReportStatusUpdate, current_user: dict = Depends(require_roles("admin"))):
     try:
         with get_db() as cursor:
-            cursor.execute("SELECT status FROM reports WHERE id = %s", (report_id,))
+            cursor.execute("SELECT status FROM reports WHERE id = %s FOR UPDATE", (report_id,))
             old_data = cursor.fetchone()
             if not old_data: raise HTTPException(404, "Not found")
             old_status = old_data["status"]
@@ -151,7 +151,16 @@ def update_report_status(report_id: str, payload: ReportStatusUpdate, current_us
 def assign_ngo(report_id: str, payload: ReportAssignNGO, current_user: dict = Depends(require_roles("admin"))):
     try:
         with get_db() as cursor:
-            cursor.execute("UPDATE reports SET assigned_ngo_id = %s, assigned_admin_id = %s, status = 'ngo_assigned', updated_at = NOW() WHERE id = %s RETURNING *", 
+            cursor.execute("SELECT id FROM ngos WHERE id = %s AND is_active = TRUE", (payload.ngo_id,))
+            if not cursor.fetchone():
+                raise HTTPException(400, "Select an active NGO.")
+            cursor.execute("SELECT status FROM reports WHERE id = %s FOR UPDATE", (report_id,))
+            existing_report = cursor.fetchone()
+            if not existing_report:
+                raise HTTPException(404, "Report not found.")
+            if existing_report["status"] in ("resolved", "closed"):
+                raise HTTPException(409, "Closed reports cannot be reassigned.")
+            cursor.execute("UPDATE reports SET assigned_ngo_id = %s, assigned_admin_id = %s, status = 'ngo_assigned', updated_at = NOW() WHERE id = %s RETURNING *",
                            (payload.ngo_id, current_user["sub"], report_id))
             rep = cursor.fetchone()
             if not rep: raise HTTPException(404, "Not found")
@@ -171,10 +180,24 @@ def assign_ngo(report_id: str, payload: ReportAssignNGO, current_user: dict = De
 def resolve_report(report_id: str, payload: ReportResolve, background_tasks: BackgroundTasks, current_user: dict = Depends(require_roles("admin"))):
     try:
         with get_db() as cursor:
-            cursor.execute("UPDATE reports SET status = 'resolved', resolution_summary = %s, resolved_at = NOW(), updated_at = NOW() WHERE id = %s RETURNING *", 
+            cursor.execute("SELECT status, user_id FROM reports WHERE id = %s FOR UPDATE", (report_id,))
+            existing_report = cursor.fetchone()
+            if not existing_report:
+                raise HTTPException(404, "Report not found.")
+            if existing_report["status"] in ("resolved", "closed"):
+                raise HTTPException(409, "Report is already closed.")
+            old_status = existing_report["status"]
+            cursor.execute("UPDATE reports SET status = 'resolved', resolution_summary = %s, resolved_at = NOW(), updated_at = NOW() WHERE id = %s AND status NOT IN ('resolved', 'closed') RETURNING *",
                            (payload.resolution_summary, report_id))
             rep = cursor.fetchone()
-            if not rep: raise HTTPException(404, "Not found")
+            if not rep:
+                raise HTTPException(409, "Report was closed by another request.")
+            cursor.execute(
+                """INSERT INTO report_status_history
+                   (report_id, old_status, new_status, changed_by_user_id, changed_by_role, note)
+                   VALUES (%s, %s, 'resolved', %s, %s, %s)""",
+                (report_id, old_status, current_user["sub"], current_user["role"], payload.resolution_summary)
+            )
             
             if payload.send_email:
                 cursor.execute("SELECT email FROM users WHERE id = %s", (rep['user_id'],))
@@ -187,7 +210,7 @@ def resolve_report(report_id: str, payload: ReportResolve, background_tasks: Bac
                     cursor.execute("""
                         INSERT INTO care_email_dispatch_log (report_id, recipient_email, template_name, subject, body_snapshot, dispatch_status, sent_by_admin_id)
                         VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    """, (report_id, user["email"], "resolution", "Resolvit Care: Report Resolved", body, "sent", current_user["sub"]))
+                    """, (report_id, user["email"], "resolution", "Resolvit Care: Report Resolved", body, "queued", current_user["sub"]))
             return _serialize_report(rep)
     except HTTPException:
 
