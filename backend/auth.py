@@ -114,6 +114,11 @@ def verify_auth0_id_token(id_token: str) -> dict:
             issuer=f"https://{domain}/",
             options={"require_exp": True, "require_iat": True, "require_sub": True},
         )
+        token_audiences = claims.get("aud")
+        if isinstance(token_audiences, list) and len(token_audiences) > 1 and claims.get("azp") != audience:
+            raise ValueError("OAuth token was issued to an unexpected client.")
+        if not claims.get("sub"):
+            raise ValueError("OAuth identity subject is missing.")
         if not claims.get("email") or claims.get("email_verified") is not True:
             raise ValueError("A verified email address is required.")
         return claims
