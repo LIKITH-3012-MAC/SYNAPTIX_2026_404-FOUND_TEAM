@@ -9,7 +9,7 @@ from auth import (
     hash_password, verify_password, create_access_token, get_current_user, 
     generate_reset_token, hash_token, generate_otp, create_signup_token,
     decode_token, PASSWORD_RESET_TOKEN_EXPIRE_MINUTES, APP_BASE_URL,
-    OTP_EXPIRE_MINUTES
+    OTP_EXPIRE_MINUTES, require_roles, verify_auth0_id_token
 )
 from services.email_service import (
     send_verification_otp_email, send_email, is_placeholder,
@@ -56,7 +56,7 @@ def email_config_check():
     }
 
 @router.post("/test-email")
-def test_email_delivery(body: dict):
+def test_email_delivery(body: dict, current_user: dict = Depends(require_roles("admin"))):
     """POST /api/auth/test-email - Trigger real test email."""
     email = body.get("email", "").strip().lower()
     if not email:
@@ -149,7 +149,7 @@ def verify_signup_otp(payload: VerifyOTPRequest):
         # Fetch latest active record
         cursor.execute(
             "SELECT id, otp_hash, expires_at, attempt_count, max_attempts, verified, invalidated_at FROM email_verification_otps "
-            "WHERE email = %s AND verified = FALSE AND invalidated_at IS NULL ORDER BY created_at DESC LIMIT 1",
+            "WHERE email = %s AND verified = FALSE AND invalidated_at IS NULL ORDER BY created_at DESC LIMIT 1 FOR UPDATE",
             (email,)
         )
         row = cursor.fetchone()
@@ -212,6 +212,8 @@ def complete_signup(payload: CompleteSignupRequest, background_tasks: Background
     
     try:
         token_data = decode_token(payload.signup_token)
+        if token_data.get("type") != "signup_verification":
+            raise HTTPException(status_code=401, detail="Invalid signup token.")
         email = token_data.get("sub")
         if not email:
             print(f"[SIGNUP-TRACE] token decode failure")
@@ -281,21 +283,8 @@ def complete_signup(payload: CompleteSignupRequest, background_tasks: Background
             "message": "Unable to create account."
         }
 
-@router.get("/reset-admin-demo")
-def reset_admin_demo():
-    """
-    TEMPORARY: Restores the production admin account.
-    """
-    with get_db() as cursor:
-        pwd_hash = hash_password("Admin@123")
-        cursor.execute(
-            "UPDATE users SET password_hash = %s, auth_provider = 'database' WHERE role = 'admin'",
-            (pwd_hash,)
-        )
-    return {
-        "success": True,
-        "message": "Admin account successfully reset to Admin@123 with database auth provider."
-    }
+# The former public /reset-admin-demo endpoint has been intentionally removed.
+# Administrative recovery must be performed through a verified, out-of-band process.
 
 # ── Standard Auth ──────────────────────────────────────────────
 
@@ -363,78 +352,63 @@ def login(request: Request, payload: UserLogin):
 
 
 @router.post("/oauth-login", response_model=dict)
-def oauth_login(payload: OAuthLogin, background_tasks: BackgroundTasks):
-    """
-    POST /api/auth/oauth-login
-    Syncs Auth0 (Google/GitHub/Twitter) users with the local database.
-    Triggers welcome email on first-time user creation only.
-    """
-    email = payload.email.strip().lower()
-    print(f"[AUTH-TRACE] OAuth login attempt for: {email} (Provider: {payload.provider})")
+@limiter.limit("10/minute")
+def oauth_login(request: Request, payload: OAuthLogin, background_tasks: BackgroundTasks):
+    """Exchange a server-verified Auth0 OIDC ID token for a local access token."""
+    claims = verify_auth0_id_token(payload.id_token)
+    email = claims["email"].strip().lower()
+    provider_id = claims["sub"]
+    display_name = (claims.get("name") or email.split("@", 1)[0]).strip()
+    picture = claims.get("picture")
 
     is_new_user = False
     with get_db() as cursor:
-        # 1. Try to find by provider_id
         cursor.execute(
-            "SELECT id, email, role, username, department, is_suspended FROM users WHERE auth_provider_id = %s",
-            (payload.provider_id,)
+            "SELECT id, email, role, username, department, is_suspended, is_active FROM users WHERE auth_provider = 'auth0' AND auth_provider_id = %s",
+            (provider_id,)
         )
         user = cursor.fetchone()
 
-        # 2. If not found, try by email (handle account linking)
         if not user:
             cursor.execute(
-                "SELECT id, email, role, username, department, is_suspended, auth_provider FROM users WHERE email = %s",
+                "SELECT id, email, role, username, department, is_suspended, is_active, auth_provider FROM users WHERE lower(email) = %s",
                 (email,)
             )
             user = cursor.fetchone()
-            
             if user:
-                # Update existing user to use this OAuth provider
+                if user.get("auth_provider") not in ("database", "auth0"):
+                    raise HTTPException(status_code=409, detail="This account is linked to another sign-in provider.")
                 cursor.execute(
-                    "UPDATE users SET auth_provider = %s, auth_provider_id = %s, profile_picture = %s WHERE id = %s",
-                    (payload.provider, payload.provider_id, payload.picture, user["id"])
+                    "UPDATE users SET auth_provider = 'auth0', auth_provider_id = %s, profile_picture = COALESCE(%s, profile_picture) WHERE id = %s",
+                    (provider_id, picture, user["id"])
                 )
-                print(f"[AUTH-TRACE] Linked existing user {email} to OAuth {payload.provider}")
             else:
-                # 3. Create new OAuth user
                 is_new_user = True
-                username = payload.name.replace(" ", "_").lower()[:60]
-                # Ensure unique username
-                cursor.execute("SELECT id FROM users WHERE username = %s", (username,))
+                base_username = "".join(ch.lower() if ch.isalnum() else "_" for ch in display_name).strip("_")[:48] or email.split("@", 1)[0][:48]
+                username = base_username
+                cursor.execute("SELECT 1 FROM users WHERE username = %s", (username,))
                 if cursor.fetchone():
-                    username = f"{username}_{generate_otp()[:4]}"
-
+                    username = f"{base_username}_{generate_otp()[:4]}"
                 cursor.execute(
-                    """
-                    INSERT INTO users (full_name, username, email, auth_provider, auth_provider_id, profile_picture, role)
-                    VALUES (%s, %s, %s, %s, %s, %s, 'citizen') RETURNING id, role, username, email, department, is_suspended
-                    """,
-                    (payload.name, username, email, payload.provider, payload.provider_id, payload.picture)
+                    """INSERT INTO users
+                       (full_name, username, email, auth_provider, auth_provider_id, profile_picture, role)
+                       VALUES (%s, %s, %s, 'auth0', %s, %s, 'citizen')
+                       RETURNING id, role, username, email, department, is_suspended, is_active""",
+                    (display_name, username, email, provider_id, picture)
                 )
                 user = cursor.fetchone()
-                print(f"[AUTH-TRACE] Created new OAuth user {email}")
 
-    if user["is_suspended"]:
-        raise HTTPException(status_code=403, detail="Your account has been suspended.")
+    if not user or user.get("is_suspended") or user.get("is_active") is False:
+        raise HTTPException(status_code=403, detail="Your account is unavailable.")
 
-    # Generate JWT
     access_token = create_access_token(
         user_id=str(user["id"]),
         role=user["role"],
         email=user["email"],
         department=user.get("department")
     )
-
-    # Trigger welcome email for NEW users only (non-blocking)
     if is_new_user:
-        trigger_welcome_email(
-            background_tasks,
-            str(user["id"]),
-            email,
-            payload.name or user["username"],
-            payload.provider
-        )
+        trigger_welcome_email(background_tasks, str(user["id"]), email, display_name, "auth0")
 
     return {
         "success": True,
@@ -496,14 +470,14 @@ def forgot_password(payload: ForgotPasswordRequest, background_tasks: Background
     4. Send email with branded HTML template (inline CSS, Gmail-safe)
     """
     email = payload.email.strip().lower()
-    print(f"[AUTH-TRACE] Forgot password requested for: {email}")
+    print("[AUTH-TRACE] Password reset requested.")
 
     # ── Diagnostic: check Resend config at request-time ──
     from services.email_service import RESEND_API_KEY, EMAIL_ENABLED, RESEND_FROM_EMAIL, is_placeholder
     print(f"[AUTH-TRACE] RESEND_API_KEY present: {bool(RESEND_API_KEY)}")
     print(f"[AUTH-TRACE] RESEND_API_KEY is placeholder: {is_placeholder(RESEND_API_KEY)}")
     print(f"[AUTH-TRACE] EMAIL_ENABLED: {EMAIL_ENABLED}")
-    print(f"[AUTH-TRACE] RESEND_FROM_EMAIL: {RESEND_FROM_EMAIL}")
+    print(f"[AUTH-TRACE] Reset email sender configured: {bool(RESEND_FROM_EMAIL)}")
 
     user = None
     with get_db() as cursor:
@@ -554,7 +528,7 @@ def forgot_password(payload: ForgotPasswordRequest, background_tasks: Background
     reset_link = f"{FRONTEND_URL}/reset-password.html?token={token}"
     user_name = user['full_name'] or user['username']
     
-    print(f"[AUTH-TRACE] Password reset link built: {reset_link}")
+    # Never log reset URLs: they contain bearer credentials.
     
     # Premium inline-CSS email template (Gmail/Outlook safe — no <style> blocks)
     html = f"""<!DOCTYPE html>
