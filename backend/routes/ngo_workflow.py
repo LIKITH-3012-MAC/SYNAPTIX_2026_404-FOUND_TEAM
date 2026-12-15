@@ -304,10 +304,6 @@ def mark_assignment_seen(
         return MessageResponse(success=True, message="Assignment successfully marked as seen.")
     except HTTPException as he:
         raise he
-    except HTTPException:
-
-        raise
-
     except Exception:
 
         raise HTTPException(status_code=500, detail="Internal server error.")
@@ -344,6 +340,7 @@ def update_assignment_status(
                 raise HTTPException(status_code=403, detail="Forbidden. Assignment email mismatch.")
             if assignment["status"] in ("Solved", "Rejected"):
                 raise HTTPException(status_code=409, detail="This assignment is already closed.")
+            new_status = payload.status
             allowed_transitions = {
                 "Assigned": {"Accepted", "In Progress", "Rejected"},
                 "Accepted": {"In Progress", "Solved", "Rejected"},
@@ -353,7 +350,6 @@ def update_assignment_status(
                 raise HTTPException(status_code=409, detail="Invalid NGO assignment status transition.")
 
             issue_uuid = assignment["issue_id"]
-            new_status = payload.status
             msg = payload.update_message.strip() if payload.update_message else None
             proof_img = payload.proof_image_url.strip() if payload.proof_image_url else None
             if proof_img:
