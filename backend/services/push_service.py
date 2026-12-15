@@ -7,6 +7,10 @@ payload formatting, detailed diagnostic logging, and stale token auto-pruning.
 import os
 import json
 import logging
+import base64
+import hashlib
+import tempfile
+from urllib.parse import urlparse
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
 
@@ -19,7 +23,6 @@ try:
     from pywebpush import webpush, WebPushException
     from py_vapid import Vapid
     from cryptography.hazmat.primitives import serialization
-    import base64
     PYWEBPUSH_AVAILABLE = True
 except ImportError:
     PYWEBPUSH_AVAILABLE = False
@@ -28,15 +31,10 @@ except ImportError:
 # ----------------------------------------------------
 # 1. VAPID Keypair Management
 # ----------------------------------------------------
-DEFAULT_VAPID_PUBLIC_KEY = os.getenv(
-    "VAPID_PUBLIC_KEY",
-    "BEl62iUYgUivxIkv69yViEuiBIa45-66tV-V9N9Gf9vK2P4M9S8_z8YwV9zQ_7V9_W9G_vK9P4M9S8_z8YwV9zQ"
+VAPID_CLAIMS_SUB = os.getenv(
+    "VAPID_CLAIMS_SUB",
+    os.getenv("VAPID_CLAIMS_EMAIL", "mailto:admin@resolvit-ai.online")
 )
-DEFAULT_VAPID_PRIVATE_KEY = os.getenv(
-    "VAPID_PRIVATE_KEY",
-    "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v"
-)
-VAPID_CLAIMS_SUB = os.getenv("VAPID_CLAIMS_SUB", "mailto:admin@resolvit.app")
 
 _vapid_keys_cache = None
 
@@ -47,49 +45,68 @@ def get_vapid_key_filepath() -> str:
 
 
 def get_or_create_vapid_keys() -> Dict[str, Any]:
-    """
-    Retrieve existing VAPID keypair or auto-generate a valid pair on boot.
-    Guarantees private key file is saved to disk so pywebpush can reference it reliably.
-    """
+    """Load a stable configured VAPID keypair; never use fake production keys."""
     global _vapid_keys_cache
     if _vapid_keys_cache:
         return _vapid_keys_cache
+    if not PYWEBPUSH_AVAILABLE:
+        raise RuntimeError("WebPush dependencies are not installed.")
 
     key_file = get_vapid_key_filepath()
+    private_pem = os.getenv("VAPID_PRIVATE_KEY", "").replace("\\n", "\n").strip()
 
-    if PYWEBPUSH_AVAILABLE:
+    if private_pem:
         try:
-            if not os.path.exists(key_file):
-                vapid = Vapid()
-                vapid.generate_keys()
-                vapid.save_key(key_file)
-                logger.info(f"[PUSH] Auto-generated new VAPID keypair file at {key_file}")
-            else:
-                vapid = Vapid.from_file(key_file)
-
-            # Uncompressed X9.62 point format for browser applicationServerKey
-            raw_pub = vapid.public_key.public_bytes(
+            private_key = serialization.load_pem_private_key(private_pem.encode("utf-8"), password=None)
+            public_bytes = private_key.public_key().public_bytes(
                 encoding=serialization.Encoding.X962,
                 format=serialization.PublicFormat.UncompressedPoint
             )
-            public_key_b64 = base64.urlsafe_b64encode(raw_pub).rstrip(b'=').decode('utf-8')
-
+            public_key_b64 = base64.urlsafe_b64encode(public_bytes).rstrip(b"=").decode("ascii")
+            configured_public = os.getenv("VAPID_PUBLIC_KEY", "").strip()
+            if configured_public and configured_public != public_key_b64:
+                raise ValueError("VAPID_PUBLIC_KEY does not match VAPID_PRIVATE_KEY.")
+            digest = hashlib.sha256(private_pem.encode("utf-8")).hexdigest()[:16]
+            key_file = os.path.join(tempfile.gettempdir(), f"resolvit-vapid-{digest}.pem")
+            with open(key_file, "w", encoding="utf-8") as key_handle:
+                key_handle.write(private_pem + "\n")
+            try:
+                os.chmod(key_file, 0o600)
+            except OSError:
+                pass
             _vapid_keys_cache = {
                 "public_key": public_key_b64,
                 "private_key_file": key_file,
-                "vapid_claims_sub": VAPID_CLAIMS_SUB
+                "vapid_claims_sub": VAPID_CLAIMS_SUB,
             }
             return _vapid_keys_cache
-        except Exception as e:
-            logger.error(f"[PUSH-KEY-ERROR] Failed to generate/load VAPID key file: {e}")
+        except Exception as exc:
+            raise RuntimeError("Configured VAPID_PRIVATE_KEY is invalid.") from exc
 
-    # Fallback keypair representation
-    _vapid_keys_cache = {
-        "public_key": DEFAULT_VAPID_PUBLIC_KEY,
-        "private_key_file": key_file if os.path.exists(key_file) else DEFAULT_VAPID_PRIVATE_KEY,
-        "vapid_claims_sub": VAPID_CLAIMS_SUB
-    }
-    return _vapid_keys_cache
+    if os.getenv("RENDER") or os.getenv("RENDER_EXTERNAL_URL"):
+        raise RuntimeError("VAPID_PRIVATE_KEY must be configured as a persistent Render secret.")
+
+    # Local development only: persist a generated keypair in the local backend directory.
+    try:
+        if os.path.exists(key_file):
+            vapid = Vapid.from_file(key_file)
+        else:
+            vapid = Vapid()
+            vapid.generate_keys()
+            vapid.save_key(key_file)
+        raw_public = vapid.public_key.public_bytes(
+            encoding=serialization.Encoding.X962,
+            format=serialization.PublicFormat.UncompressedPoint
+        )
+        public_key_b64 = base64.urlsafe_b64encode(raw_public).rstrip(b"=").decode("ascii")
+        _vapid_keys_cache = {
+            "public_key": public_key_b64,
+            "private_key_file": key_file,
+            "vapid_claims_sub": VAPID_CLAIMS_SUB,
+        }
+        return _vapid_keys_cache
+    except Exception as exc:
+        raise RuntimeError("Unable to initialize local VAPID keys.") from exc
 
 
 def get_vapid_public_key() -> str:
@@ -132,12 +149,11 @@ def send_single_push(
     }
 
     if not PYWEBPUSH_AVAILABLE:
-        logger.info(f"[PUSH-SIMULATION] Simulated delivery to {endpoint[:40]}: {payload_data.get('title')}")
         diagnostic_report.update({
-            "success": True,
-            "status_code": 200,
-            "simulated": True,
-            "message": "Simulated WebPush delivery (pywebpush missing)"
+            "success": False,
+            "status_code": 503,
+            "simulated": False,
+            "message": "WebPush dependencies are unavailable; no notification was sent."
         })
         return diagnostic_report
 
