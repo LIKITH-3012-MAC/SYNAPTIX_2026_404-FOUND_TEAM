@@ -27,13 +27,13 @@ class SendOTPRequest(BaseModel):
 
 class VerifyOTPRequest(BaseModel):
     email: EmailStr
-    otp:   str = Field(..., min_length=6, max_length=6)
+    otp: str = Field(..., min_length=6, max_length=6, pattern=r"^\\d{6}$")
 
 class CompleteSignupRequest(BaseModel):
-    signup_token: str
-    full_name:    str
-    username:     str
-    password:     str
+    signup_token: str = Field(..., min_length=20, max_length=2048)
+    full_name: str = Field(..., min_length=1, max_length=120)
+    username: str = Field(..., min_length=3, max_length=64)
+    password: str = Field(..., min_length=8, max_length=128)
 
 # ── Diagnostics (Production Verification) ──────────────────────
 
