@@ -216,7 +216,7 @@ def add_report_note(report_id: str, payload: ReportNoteCreate, current_user: dic
             if current_user["role"] == 'admin':
                 pass
             elif current_user["role"] == 'ngo':
-                cursor.execute("SELECT ngo_id FROM ngo_operators WHERE user_id = %s", (current_user["sub"],))
+                cursor.execute("SELECT ngo_id FROM ngo_operators WHERE user_id = %s AND is_active = TRUE", (current_user["sub"],))
                 op = cursor.fetchone()
                 cursor.execute("SELECT assigned_ngo_id FROM reports WHERE id = %s", (report_id,))
                 rep = cursor.fetchone()
