@@ -16,6 +16,10 @@ on:
       - "database/**"
       - "render.yaml"
 
+concurrency:
+  group: backend-security-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -38,5 +42,10 @@ jobs:
         run: pip install -r backend/requirements.txt
       - name: Compile backend Python files
         run: python -m compileall -q backend
+      - name: Check modified frontend JavaScript
+        run: |
+          node --check frontend/js/auth.js
+          node --check frontend/js/auth0-integration.js
+          node --check frontend/js/push-manager.js
       - name: Run security regression tests
         run: pytest -q backend/tests
