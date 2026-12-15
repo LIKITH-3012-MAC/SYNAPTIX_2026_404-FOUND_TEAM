@@ -8,6 +8,8 @@ from database import get_db
 from auth import require_roles, get_current_user
 from models import NGOAssignmentCreate, NGOUpdateStatus, MessageResponse
 from services.email_service import send_ngo_assignment_email
+from services.escalation import award_credits
+from urllib.parse import urlparse
 
 router = APIRouter()
 
@@ -119,9 +121,6 @@ def assign_issue_to_ngo(
 
     except HTTPException as he:
         raise he
-    except HTTPException:
-
-        raise
 
     except Exception:
 
@@ -336,18 +335,30 @@ def update_assignment_status(
 
         with get_db() as cursor:
             # 1. Fetch assignment and check owner
-            cursor.execute("SELECT ngo_email, issue_id, ngo_id FROM issue_assignments WHERE id = %s", (assign_uuid,))
+            cursor.execute("SELECT ngo_email, issue_id, ngo_id, status FROM issue_assignments WHERE id = %s FOR UPDATE", (assign_uuid,))
             assignment = cursor.fetchone()
             if not assignment:
                 raise HTTPException(status_code=404, detail="Assignment not found.")
 
-            if assignment["ngo_email"].lower() != email.lower():
+            if not assignment["ngo_email"] or assignment["ngo_email"].lower() != email.lower():
                 raise HTTPException(status_code=403, detail="Forbidden. Assignment email mismatch.")
+            if assignment["status"] in ("Solved", "Rejected"):
+                raise HTTPException(status_code=409, detail="This assignment is already closed.")
 
             issue_uuid = assignment["issue_id"]
-            new_status = payload.status.strip()
+            new_status = payload.status
             msg = payload.update_message.strip() if payload.update_message else None
             proof_img = payload.proof_image_url.strip() if payload.proof_image_url else None
+            if proof_img:
+                parsed_proof = urlparse(proof_img)
+                if parsed_proof.scheme not in ("", "https") or not parsed_proof.path.startswith("/api/images/"):
+                    raise HTTPException(status_code=400, detail="Proof must reference an HTTPS image stored by this application.")
+            cursor.execute("SELECT reporter_id, status FROM issues WHERE id = %s FOR UPDATE", (issue_uuid,))
+            issue_row = cursor.fetchone()
+            if not issue_row:
+                raise HTTPException(status_code=404, detail="Assigned issue no longer exists.")
+            if issue_row["status"] in ("resolved", "archived"):
+                raise HTTPException(status_code=409, detail="This issue is already closed.")
 
             # 2. Insert into issue_updates table
             cursor.execute(
@@ -365,14 +376,26 @@ def update_assignment_status(
             )
 
             # 4. Update the original issue status and resolution details if Solved
-            if new_status.lower() == "solved":
+            if new_status == "Solved":
                 cursor.execute(
                     """
-                    UPDATE issues 
-                    SET status = %s, resolution_note = %s, resolution_proof_url = %s, resolved_at = NOW(), updated_at = NOW() 
-                    WHERE id = %s
+                    UPDATE issues
+                    SET status = 'resolved', resolution_note = %s, resolution_proof_url = %s,
+                        resolved_at = NOW(), updated_at = NOW()
+                    WHERE id = %s AND status NOT IN ('resolved', 'archived')
+                    RETURNING id
                     """,
-                    ("resolved", msg or "Solved by NGO", proof_img, issue_uuid)
+                    (msg or "Solved by NGO", proof_img, issue_uuid)
+                )
+                if not cursor.fetchone():
+                    raise HTTPException(status_code=409, detail="Issue was closed by another request.")
+                award_credits(
+                    user_id=str(issue_row["reporter_id"]),
+                    issue_id=str(issue_uuid),
+                    action_type="issue_resolved",
+                    points=50,
+                    description=f"Issue resolved by assigned NGO: {issue_uuid}",
+                    cursor=cursor,
                 )
             else:
                 cursor.execute(
