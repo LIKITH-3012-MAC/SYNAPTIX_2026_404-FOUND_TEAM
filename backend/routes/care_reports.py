@@ -117,9 +117,6 @@ def admin_get_report(report_id: str, current_user: dict = Depends(require_roles(
             if not r: raise HTTPException(404, "Report not found")
             return _serialize_report(r)
     except HTTPException: raise
-    except HTTPException:
-
-        raise
 
     except Exception:
 
@@ -244,9 +241,6 @@ def add_report_note(report_id: str, payload: ReportNoteCreate, current_user: dic
             )
             return note
     except HTTPException: raise
-    except HTTPException:
-
-        raise
 
     except Exception:
 
@@ -585,9 +579,6 @@ def ngo_update_report_status(report_id: str, payload: ReportStatusUpdate, curren
             )
             return {"success": True, "report": _serialize_report(rep)}
     except HTTPException: raise
-    except HTTPException:
-
-        raise
 
     except Exception:
 
