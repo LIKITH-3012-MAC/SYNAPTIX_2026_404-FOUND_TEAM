@@ -25,6 +25,17 @@ def award_credits(user_id: str, issue_id: str, action_type: str, points: int, de
     The caller owns the transaction. Any failure is propagated so the parent
     operation rolls back rather than awarding untracked points.
     """
+    if action_type == "issue_resolved":
+        cursor.execute(
+            """INSERT INTO issue_resolution_rewards (issue_id, user_id, points)
+               VALUES (%s, %s, %s)
+               ON CONFLICT (issue_id) DO NOTHING
+               RETURNING issue_id""",
+            (issue_id, user_id, points)
+        )
+        if not cursor.fetchone():
+            return False
+
     cursor.execute(
         "UPDATE users SET points_cache = points_cache + %s WHERE id = %s",
         (points, user_id)
@@ -37,6 +48,7 @@ def award_credits(user_id: str, issue_id: str, action_type: str, points: int, de
         (user_id, issue_id, action_type, points, description)
     )
     logger.info("[Credits] Awarded %s points for %s.", points, action_type)
+    return True
 
 
 def run_escalation_check():
