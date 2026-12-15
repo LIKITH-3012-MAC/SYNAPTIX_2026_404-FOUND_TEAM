@@ -60,7 +60,7 @@ async def upload_image_blob(request: Request, file: UploadFile = File(...), curr
         )
 
     # Build the permanent URL
-    base_url = str(request.base_url).rstrip("/")
+    base_url = (os.getenv("PUBLIC_API_URL") or os.getenv("RENDER_EXTERNAL_URL") or str(request.base_url)).rstrip("/")
     # Force HTTPS on production
     if "render.com" in base_url or "vercel" in base_url:
         base_url = base_url.replace("http://", "https://")
