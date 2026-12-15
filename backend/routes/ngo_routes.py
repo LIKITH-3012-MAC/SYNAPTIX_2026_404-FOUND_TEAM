@@ -179,6 +179,15 @@ def create_ngo_officer(
                     raise HTTPException(status_code=404, detail=f"NGO with name/slug/email '{ngo_id}' not found.")
                 ngo_id = str(ngo_row["id"])
 
+            # One active operator account must belong to only one NGO.
+            cursor.execute(
+                "SELECT ngo_id FROM ngo_operators WHERE user_id = %s AND is_active = TRUE AND ngo_id <> %s LIMIT 1",
+                (user_id, ngo_id)
+            )
+            other_membership = cursor.fetchone()
+            if other_membership:
+                raise HTTPException(status_code=409, detail="This user is already an active operator for another NGO.")
+
             # 1. Update user role to ngo automatically
             cursor.execute("UPDATE users SET role = %s WHERE id = %s", ('ngo', user_id))
             
