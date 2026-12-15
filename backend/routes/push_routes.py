@@ -82,7 +82,7 @@ def subscribe_device(
 ):
     """Register a WebPush endpoint owned by the authenticated account."""
     parsed = urlparse(payload.endpoint)
-    allowed_hosts = ("fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com", "wns.windows.com")
+    allowed_hosts = ("fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com", "wns.windows.com", "notify.windows.com")
     hostname = (parsed.hostname or "").lower()
     if parsed.scheme != "https" or not hostname or not any(hostname == host or hostname.endswith("." + host) for host in allowed_hosts):
         raise HTTPException(status_code=400, detail="Push endpoint host is not an approved browser push service.")
