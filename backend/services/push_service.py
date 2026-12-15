@@ -149,7 +149,7 @@ def send_single_push(
 
     diagnostic_report = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "endpoint_preview": endpoint[:45] + ("..." if len(endpoint) > 45 else ""),
+        "endpoint_host": hostname,
         "vapid_claims_sub": VAPID_CLAIMS_SUB,
         "vapid_public_key_preview": keys["public_key"][:30] + "...",
         "payload_title": payload_data.get("title", ""),
@@ -179,7 +179,7 @@ def send_single_push(
         status_code = response.status_code if response else 201
         response_text = response.text if (response and hasattr(response, 'text')) else "OK"
 
-        logger.info(f"[PUSH-SUCCESS] Delivered WebPush to {endpoint[:40]}: HTTP {status_code}")
+        logger.info(f"[PUSH-SUCCESS] Delivered WebPush to {hostname}: HTTP {status_code}")
         diagnostic_report.update({
             "success": True,
             "status_code": status_code,
@@ -192,7 +192,7 @@ def send_single_push(
         status_code = getattr(ex.response, "status_code", None)
         response_text = getattr(ex.response, "text", str(ex))
         
-        logger.warning(f"[PUSH-FAIL] WebPush error for {endpoint[:40]}: HTTP {status_code} - {response_text}")
+        logger.warning(f"[PUSH-FAIL] WebPush error for {hostname}: HTTP {status_code} - {response_text}")
 
         # If subscription expired or endpoint vanished (404/410), mark inactive in DB
         if status_code in (404, 410):
@@ -202,7 +202,7 @@ def send_single_push(
                         "UPDATE push_subscriptions SET is_active = FALSE WHERE endpoint = %s;",
                         (endpoint,)
                     )
-                logger.info(f"[PUSH-CLEANUP] Pruned expired subscription (HTTP {status_code}): {endpoint[:40]}")
+                logger.info(f"[PUSH-CLEANUP] Pruned expired subscription (HTTP {status_code}): {hostname}")
                 diagnostic_report["pruned_subscription"] = True
             except Exception as db_err:
                 logger.error(f"[PUSH-ERROR] Failed to mark inactive: {db_err}")
@@ -217,7 +217,7 @@ def send_single_push(
         return diagnostic_report
 
     except Exception as general_err:
-        logger.error(f"[PUSH-ERROR] Dispatch exception for {endpoint[:40]}: {general_err}")
+        logger.error(f"[PUSH-ERROR] Dispatch exception for {hostname}: {general_err}")
         diagnostic_report.update({
             "success": False,
             "status_code": 500,
