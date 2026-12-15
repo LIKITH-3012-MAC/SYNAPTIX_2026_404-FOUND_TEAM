@@ -6,11 +6,12 @@ and enterprise broadcast dispatching for administrators and authorities.
 
 from typing import Optional, Dict, Any, List, Literal
 from urllib.parse import urlparse
-from fastapi import APIRouter, HTTPException, Depends, Request
+from fastapi import APIRouter, HTTPException, Depends, Request, Request
 from pydantic import BaseModel, Field
 
 from database import get_db
-from auth import get_optional_current_user, get_current_user
+from auth import get_current_user
+from core.security import limiter
 from services.push_service import (
     get_vapid_public_key,
     send_single_push,
@@ -73,7 +74,9 @@ def vapid_public_key():
 # 2. Subscribe Endpoint
 # ----------------------------------------------------
 @router.post("/subscribe")
+@limiter.limit("10/hour")
 def subscribe_device(
+    request: Request,
     payload: SubscribePayload,
     current_user: Dict[str, Any] = Depends(get_current_user)
 ):
@@ -96,7 +99,7 @@ def subscribe_device(
                 VALUES (%s, %s, %s, %s, %s, %s, TRUE, NOW())
                 ON CONFLICT (endpoint) 
                 DO UPDATE SET 
-                    user_id = COALESCE(EXCLUDED.user_id, push_subscriptions.user_id),
+                    user_id = EXCLUDED.user_id,
                     p256dh = EXCLUDED.p256dh,
                     auth = EXCLUDED.auth,
                     user_role = EXCLUDED.user_role,
@@ -127,7 +130,8 @@ def subscribe_device(
 # 3. Unsubscribe Endpoint
 # ----------------------------------------------------
 @router.post("/unsubscribe")
-def unsubscribe_device(payload: UnsubscribePayload, current_user: Dict[str, Any] = Depends(get_current_user)):
+@limiter.limit("20/hour")
+def unsubscribe_device(request: Request, payload: UnsubscribePayload, current_user: Dict[str, Any] = Depends(get_current_user)):
     """Deactivates only a subscription owned by the authenticated user."""
     try:
         with get_db() as cursor:
@@ -183,7 +187,9 @@ def push_status(current_user: Dict[str, Any] = Depends(get_current_user)):
 # 5. Send Test Notification Endpoint
 # ----------------------------------------------------
 @router.post("/send-test")
+@limiter.limit("5/hour")
 def send_test_push(
+    request: Request,
     payload: TestPushPayload,
     current_user: Dict[str, Any] = Depends(get_current_user)
 ):
@@ -245,13 +251,15 @@ def send_test_push(
 # 6. Admin Broadcast Endpoint
 # ----------------------------------------------------
 @router.post("/broadcast")
+@limiter.limit("10/hour")
 def broadcast_push(
+    request: Request,
     payload: BroadcastPayload,
     current_user: Dict[str, Any] = Depends(get_current_user)
 ):
     """
-    Broadcasts real operating system notifications to target audiences.
-    Restricted to Admin, Authority, or NGO roles.
+    Broadcasts real operating system notifications to a validated target audience.
+    Restricted to administrators.
     """
     role = current_user.get("role", "").lower()
     if payload.url and (not payload.url.startswith("/") or payload.url.startswith("//")):
