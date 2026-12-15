@@ -34,7 +34,7 @@ class SubscribePayload(BaseModel):
     device_type: Optional[str] = "unknown"
 
 class UnsubscribePayload(BaseModel):
-    endpoint: str
+    endpoint: str = Field(..., min_length=20, max_length=2048)
 
 class BroadcastPayload(BaseModel):
     title: str = Field(..., min_length=1, max_length=120, example="Critical Alert: Road Maintenance Scheduled")
