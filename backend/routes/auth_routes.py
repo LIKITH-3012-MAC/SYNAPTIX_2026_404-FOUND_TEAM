@@ -39,12 +39,24 @@ class CompleteSignupRequest(BaseModel):
 
 @router.get("/health")
 def health_check():
-    """GET /api/auth/health - Check service and email status."""
+    """Readiness check: verify database connectivity without exposing secrets."""
+    try:
+        with get_db() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+    except Exception:
+        print("[HEALTH] Database readiness check failed.")
+        raise HTTPException(status_code=503, detail="Service dependency unavailable.")
+
     return {
-        "success": True, 
-        "service": "auth", 
-        "resend_enabled": not is_placeholder(RESEND_API_KEY),
-        "email_configured": bool(RESEND_FROM_EMAIL)
+        "success": True,
+        "service": "RESOLVIT Backend",
+        "dependencies": {
+            "database": "ok",
+            "email_configured": bool(not is_placeholder(RESEND_API_KEY) and RESEND_FROM_EMAIL),
+            "ai_configured": bool(os.getenv("GROQ_API_KEY")),
+            "push_configured": bool(os.getenv("VAPID_PRIVATE_KEY")),
+        }
     }
 
 @router.get("/email-config-check")
