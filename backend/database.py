@@ -5,6 +5,7 @@ Production-ready for Render deployment
 """
 
 import os
+import hashlib
 import psycopg2
 from psycopg2.extras import RealDictCursor, register_uuid
 from psycopg2 import pool
@@ -112,21 +113,25 @@ def execute_schema():
         'schema.sql'
     )
 
-    # 1. Attempt to run base schema
-    # We use a single block, but if it fails (e.g. index exists), we continue
-    if os.path.exists(schema_path):
-        try:
-            with get_db() as cursor:
-                # To handle potential multi-statement issues, we could split by semicolon
-                # but for now we just try the whole file. If it fails, migrations will catch the gap.
-                with open(schema_path, 'r') as f:
-                    cursor.execute(f.read())
-            print("[DB] Base schema applied or already present.")
-        except Exception as e:
-            print(f"[DB] Base schema init note: {e}")
+    # Apply the idempotent base schema. A failed schema operation must fail startup;
+    # silently serving against a partially initialized database is unsafe.
+    if not os.path.exists(schema_path):
+        raise RuntimeError(f"Required database schema file is missing: {schema_path}")
+    with open(schema_path, "r", encoding="utf-8") as schema_file:
+        base_schema = schema_file.read()
+    with get_db() as cursor:
+        cursor.execute(base_schema)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+                version VARCHAR(64) PRIMARY KEY,
+                applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
 
-    # 2. Manual Migrations (Run each independently so failures don't cascade)
-    print("[DB] Running migrations...")
+    # Idempotent DDL statements are tracked by content hash. This is a
+    # lightweight migration ledger; production teams should move to Alembic
+    # revision files as the schema evolves.
+    print("[DB] Running tracked schema migrations...")
     
     migrations = [
         # User Table Extensions
@@ -582,17 +587,15 @@ def execute_schema():
     ]
 
     for sql in migrations:
-        try:
-            with get_db() as cursor:
+        version = hashlib.sha256(sql.encode("utf-8")).hexdigest()
+        with get_db() as cursor:
+            cursor.execute("SELECT 1 FROM schema_migrations WHERE version = %s", (version,))
+            if cursor.fetchone():
+                continue
+            try:
                 cursor.execute(sql)
-        except Exception as e:
-            # We cast sql to string just in case, though it is usually a string
-            sql_str = str(sql)
-            err_msg = str(e).lower()
-            if "permission denied" in err_msg or "must be owner" in err_msg:
-                print(f"[DB-MIGRATION-ERROR] CRITICAL: Permission denied for migration: {sql_str[:50]}... Error: {e}")
-                print("[DB-MIGRATION-ERROR] Ensure the DATABASE_URL user has ALTER TABLE permissions or is the table owner.")
-            else:
-                print(f"[DB-MIGRATION-WARNING] Failed to run: {sql_str[:50]}... Error: {e}")
-    
-    print("[DB] Migrations complete.")
+                cursor.execute("INSERT INTO schema_migrations (version) VALUES (%s)", (version,))
+            except Exception as exc:
+                raise RuntimeError(f"Database migration {version[:12]} failed; startup aborted.") from exc
+
+    print("[DB] Tracked migrations complete.")
