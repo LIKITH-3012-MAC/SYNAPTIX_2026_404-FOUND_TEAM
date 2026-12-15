@@ -494,6 +494,23 @@ def update_issue(
     }
 
 
+def _require_issue_owner_or_staff(cursor, issue_id: str, current_user: dict):
+    """Guard issue history/evidence endpoints against cross-user enumeration."""
+    cursor.execute(
+        "SELECT reporter_id, visibility FROM issues WHERE id = %s",
+        (issue_id,)
+    )
+    issue = cursor.fetchone()
+    if not issue:
+        raise HTTPException(status_code=404, detail="Issue not found.")
+    role = current_user.get("role")
+    if role in ("admin", "authority"):
+        return issue
+    if str(issue["reporter_id"]) != current_user.get("sub"):
+        raise HTTPException(status_code=403, detail="You can only access evidence for your own issues.")
+    return issue
+
+
 # ── OPERATIONAL ACTIONS ───────────────────────────────────────
 
 def _add_issue_history(cursor, issue_id: str, action_type: str, actor_id: str, actor_role: str, note: Optional[str] = None, old_val = None, new_val = None):
@@ -519,6 +536,7 @@ def _add_issue_history(cursor, issue_id: str, action_type: str, actor_id: str, a
 def get_issue_history(issue_id: str, current_user: dict = Depends(get_current_user)):
     """Retrieve full audit trail of an issue."""
     with get_db() as cursor:
+        _require_issue_owner_or_staff(cursor, issue_id, current_user)
         cursor.execute(
             """
             SELECT h.*, u.username as actor_name, u.role as actor_role
@@ -550,6 +568,7 @@ def get_issue_history(issue_id: str, current_user: dict = Depends(get_current_us
 def get_issue_attachments(issue_id: str, current_user: dict = Depends(get_current_user)):
     """Retrieve all evidence/attachments for an issue."""
     with get_db() as cursor:
+        _require_issue_owner_or_staff(cursor, issue_id, current_user)
         cursor.execute(
             "SELECT * FROM issue_attachments WHERE issue_id = %s ORDER BY created_at DESC",
             (issue_id,)
