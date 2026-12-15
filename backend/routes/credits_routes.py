@@ -125,7 +125,7 @@ def upvote_issue_and_reward(request: Request, issue_id: str, current_user: dict 
 
         points_to_award = 5
         cursor.execute(
-            "UPDATE users SET points_cache = points_cache + %s WHERE id = %s",
+            "UPDATE users SET points_cache = COALESCE(points_cache, 0) + %s WHERE id = %s",
             (points_to_award, user_id)
         )
         cursor.execute(
