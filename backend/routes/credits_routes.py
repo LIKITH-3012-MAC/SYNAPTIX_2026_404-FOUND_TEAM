@@ -4,7 +4,9 @@ Standardized to use citizen_activity ledger.
 """
 from fastapi import APIRouter, Depends, HTTPException
 from database import get_db
-from auth import get_current_user
+from auth import get_current_user, require_roles
+from core.security import limiter
+from fastapi import Request
 from typing import List, Optional
 from pydantic import BaseModel
 
@@ -27,7 +29,7 @@ def get_badge(points: int) -> str:
     return "🌱 New Citizen"
 
 @router.get("/me")
-def get_my_credits_full(current_user: dict = Depends(get_current_user)):
+def get_my_credits_full(current_user: dict = Depends(require_roles("citizen"))):
     """Return total civic points, badge, rank, and recent 10 transactions."""
     user_id = current_user["sub"]
     with get_db() as cursor:
@@ -86,7 +88,6 @@ def get_credits_leaderboard():
         pts = int(r["points_cache"] or 0)
         result.append({
             "rank": i + 1,
-            "user_id": str(r["id"]),
             "username": r["username"],
             "full_name": r["full_name"] or r["username"],
             "total_points": pts,
@@ -96,14 +97,17 @@ def get_credits_leaderboard():
     return result
 
 @router.post("/upvote/{issue_id}")
-def upvote_issue_and_reward(issue_id: str, current_user: dict = Depends(get_current_user)):
+@limiter.limit("20/minute")
+def upvote_issue_and_reward(request: Request, issue_id: str, current_user: dict = Depends(require_roles("citizen"))):
     """Record one upvote per account using a database-enforced unique key."""
     user_id = current_user["sub"]
     with get_db() as cursor:
         cursor.execute("SELECT id, title, visibility, reporter_id FROM issues WHERE id = %s", (issue_id,))
         issue = cursor.fetchone()
-        if not issue or (issue["visibility"] != "public" and str(issue.get("reporter_id", "")) != user_id):
-            raise HTTPException(status_code=404, detail="Issue not found.")
+        if not issue or issue["visibility"] != "public":
+            raise HTTPException(status_code=404, detail="Public issue not found.")
+        if str(issue["reporter_id"]) == user_id:
+            raise HTTPException(status_code=409, detail="You cannot upvote your own issue.")
 
         cursor.execute(
             """INSERT INTO issue_upvotes (user_id, issue_id)
