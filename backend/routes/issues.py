@@ -102,20 +102,29 @@ def _serialize_issue(row: dict, show_email: bool = False) -> dict:
 
 # ── UPLOAD ────────────────────────────────────────────────────
 @router.post("/upload", response_model=dict)
-async def upload_image(request: Request, file: UploadFile = File(...)):
+async def upload_image(request: Request, file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
     """Upload image to PostgreSQL BLOB store and return a permanent URL."""
     MAX_IMAGE_SIZE = 5 * 1024 * 1024  # 5MB
     try:
-        content_type = file.content_type or "image/jpeg"
-        data = await file.read()
-        
+        data = await file.read(MAX_IMAGE_SIZE + 1)
+        signatures = (
+            ("image/jpeg", data.startswith(bytes.fromhex("FFD8FF"))),
+            ("image/png", data.startswith(bytes.fromhex("89504E470D0A1A0A"))),
+            ("image/gif", data.startswith((b"GIF87a", b"GIF89a"))),
+            ("image/webp", len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"),
+        )
+        detected_type = next((mime for mime, valid in signatures if valid), None)
+        if not detected_type or (file.content_type and file.content_type not in (detected_type, "application/octet-stream")):
+            raise HTTPException(status_code=400, detail="Unsupported or invalid image content. Upload JPEG, PNG, GIF or WebP.")
+        content_type = detected_type
+
         if len(data) > MAX_IMAGE_SIZE:
             raise HTTPException(status_code=400, detail="Image too large. Maximum 5MB.")
         if len(data) == 0:
             raise HTTPException(status_code=400, detail="Empty file.")
         
         image_id = str(uuid.uuid4())
-        original_name = file.filename or "upload.jpg"
+        original_name = os.path.basename(file.filename or "upload")[:180]
         
         with get_db() as cursor:
             cursor.execute(
@@ -195,7 +204,7 @@ def list_issues(
     status:   Optional[str]  = Query(None),
     sort_by:  str            = Query("priority_score", regex="^(priority_score|created_at|impact_scale|urgency|sla_expires_at)$"),
     order:    str            = Query("desc", regex="^(asc|desc)$"),
-    limit:    int            = Query(50, ge=1, le=10000),
+    limit:    int            = Query(50, ge=1, le=100),
     offset:   int            = Query(0, ge=0),
     current_user: dict       = Depends(get_current_user)
 ):
@@ -211,11 +220,9 @@ def list_issues(
         # Full visibility for officials
         pass
     else:
-        # Citizens see all public issues (reach to user request)
-        # To restore strict privacy, uncomment:
-        # conditions.append("i.reporter_id = %s")
-        # params.append(current_user["sub"])
-        pass
+        conditions.append("i.visibility = 'public'")
+        conditions.append("COALESCE(i.is_archived, FALSE) = FALSE")
+        conditions.append("COALESCE(i.is_fake, FALSE) = FALSE")
 
     # Additional filters (Category/Status)
     if category:
@@ -280,8 +287,13 @@ def get_issue(
             LEFT JOIN users u ON i.reporter_id = u.id
             LEFT JOIN users a ON i.assigned_authority_id = a.id
             WHERE i.id = %s
+              AND (
+                    i.visibility = 'public'
+                    OR i.reporter_id = %s
+                    OR %s IN ('admin', 'authority')
+              )
             """,
-            (issue_id,)
+            (issue_id, current_user["sub"], current_user.get("role", "citizen"))
         )
         row = cursor.fetchone()
 
@@ -291,13 +303,6 @@ def get_issue(
     issue_data = dict(row)
     role = current_user.get("role")
     user_dept = current_user.get("department")
-
-    # Access Control: Citizens can view all public issues (reach to user request)
-    # if role not in ("admin", "authority") and str(issue_data.get("reporter_id")) != current_user["sub"]:
-    #     raise HTTPException(
-    #         status_code=403, 
-    #         detail="Access denied. You can only view details of issues you reported."
-    #     )
 
     show_email = (current_user["role"] in ["admin", "authority"] or str(issue_data["reporter_id"]) == current_user["sub"])
     return {
