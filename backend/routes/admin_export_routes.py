@@ -282,7 +282,7 @@ def export_csv(
         if conditions:
             final_query += " WHERE " + " AND ".join(conditions)
             
-    final_query += f" ORDER BY {prefix}created_at DESC"
+    final_query += f" ORDER BY {prefix}created_at DESC LIMIT 10000"
     
     # ── Database Execution & Streaming ──
     try:
@@ -310,7 +310,7 @@ def export_csv(
                 "type": type,
                 "filters": dict(request.query_params),
                 "status": "failed",
-                "error": str(e),
+                "error": "internal_error",
                 "user_agent": request.headers.get("user-agent", "Unknown")
             }
             cursor.execute(
