@@ -57,23 +57,28 @@ const Auth = {
     logout() {
         const user = this.getUser();
         const isOAuth = user && user.auth_provider && user.auth_provider !== 'database';
-        
-        localStorage.removeItem('resolvit_token');
-        localStorage.removeItem('resolvit_user');
-        // Reset Auth0 callback guard so next login works cleanly
-        window._auth0CallbackHandled = false;
-        
-        // For ALL OAuth logins (Google, GitHub, Twitter) also sign out from Auth0
+        const token = localStorage.getItem('resolvit_token');
+
+        // OAuth logout handles server-side revocation before the Auth0 redirect.
         if (isOAuth) {
             if (window.Auth0Integration) {
-                Auth0Integration.logout();  // handles Auth0 session + redirect to index.html
-                return;
-            } else {
-                window.location.href = 'index.html?logout=true';
+                Auth0Integration.logout();
                 return;
             }
+            window.location.href = 'index.html?logout=true';
+            return;
         }
-        // Email/password: redirect to index
+
+        if (token) {
+            const base = typeof BASE_URL !== "undefined" ? BASE_URL : (window.BASE_URL || "");
+            fetch(`${base}/api/auth/logout`, {
+                method: "POST",
+                headers: { Authorization: `Bearer ${token}` }
+            }).catch(() => {});
+        }
+        localStorage.removeItem('resolvit_token');
+        localStorage.removeItem('resolvit_user');
+        window._auth0CallbackHandled = false;
         window.location.href = 'index.html';
     },
 
