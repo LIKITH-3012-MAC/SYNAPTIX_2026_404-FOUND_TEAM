@@ -142,9 +142,6 @@ async def upload_image(request: Request, file: UploadFile = File(...), current_u
         return {"url": f"{base_url}/api/images/{image_id}"}
     except HTTPException:
         raise
-    except HTTPException:
-
-        raise
 
     except Exception:
 
