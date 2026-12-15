@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, UploadFile, File, Request, Depends
 from fastapi.responses import Response
 from database import get_db
 from auth import get_current_user
+from core.security import limiter
 import os
 
 router = APIRouter()
@@ -19,6 +20,7 @@ MAX_IMAGE_SIZE = 5 * 1024 * 1024
 
 
 @router.post("/upload")
+@limiter.limit("10/hour")
 async def upload_image_blob(request: Request, file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
     """
     Upload an image file and store it as a BLOB in PostgreSQL.
