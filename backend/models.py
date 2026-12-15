@@ -73,11 +73,8 @@ class UserLogin(BaseModel):
 
 
 class OAuthLogin(BaseModel):
-    email:       EmailStr
-    name:        str
-    provider:    str = "google"
-    provider_id: str
-    picture:     Optional[str] = None
+    id_token: str = Field(..., min_length=20)
+    provider: str = "auth0"
 
 
 class TokenResponse(BaseModel):
