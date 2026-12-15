@@ -6,9 +6,11 @@ POST /api/images/upload     - Upload image → store as BLOB in DB → return UR
 GET  /api/images/{image_id} - Serve image from DB BLOB
 """
 import uuid
-from fastapi import APIRouter, HTTPException, UploadFile, File, Request
+from fastapi import APIRouter, HTTPException, UploadFile, File, Request, Depends
 from fastapi.responses import Response
 from database import get_db
+from auth import get_current_user
+import os
 
 router = APIRouter()
 
@@ -17,27 +19,32 @@ MAX_IMAGE_SIZE = 5 * 1024 * 1024
 
 
 @router.post("/upload")
-async def upload_image_blob(request: Request, file: UploadFile = File(...)):
+async def upload_image_blob(request: Request, file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
     """
     Upload an image file and store it as a BLOB in PostgreSQL.
     Returns a permanent URL that serves the image from the database.
     """
-    # Validate file type
-    allowed_types = {"image/jpeg", "image/png", "image/gif", "image/webp", "image/svg+xml"}
-    content_type = file.content_type or "image/jpeg"
-    if content_type not in allowed_types:
-        raise HTTPException(status_code=400, detail=f"File type '{content_type}' not allowed. Use JPEG, PNG, GIF, or WebP.")
-
-    # Read file data
-    data = await file.read()
+    # Validate actual file signatures; do not trust client MIME or SVG uploads.
+    data = await file.read(MAX_IMAGE_SIZE + 1)
     if len(data) > MAX_IMAGE_SIZE:
         raise HTTPException(status_code=400, detail="Image too large. Maximum 5MB allowed.")
-    if len(data) == 0:
+    if not data:
         raise HTTPException(status_code=400, detail="Empty file uploaded.")
+
+    signatures = (
+        ("image/jpeg", data.startswith(bytes.fromhex("FFD8FF"))),
+        ("image/png", data.startswith(bytes.fromhex("89504E470D0A1A0A"))),
+        ("image/gif", data.startswith((b"GIF87a", b"GIF89a"))),
+        ("image/webp", len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"),
+    )
+    detected_type = next((mime for mime, valid in signatures if valid), None)
+    if not detected_type or (file.content_type and file.content_type not in (detected_type, "application/octet-stream")):
+        raise HTTPException(status_code=400, detail="Unsupported or invalid image content. Upload JPEG, PNG, GIF or WebP.")
+    content_type = detected_type
 
     # Generate ID and extract extension
     image_id = str(uuid.uuid4())
-    original_name = file.filename or "upload.jpg"
+    original_name = os.path.basename(file.filename or "upload")[:180]
 
     # Store in PostgreSQL
     with get_db() as cursor:
@@ -85,10 +92,11 @@ def serve_image(image_id: str):
 
     return Response(
         content=bytes(row["data"]),
-        media_type=row["mime_type"],
+        media_type=row["mime_type"] if row["mime_type"] != "image/svg+xml" else "application/octet-stream",
         headers={
             "Cache-Control": "public, max-age=31536000, immutable",
-            "Content-Disposition": f'inline; filename="{row["original_name"]}"',
+            "Content-Disposition": f'attachment; filename="{image_id}.bin"' if row["mime_type"] == "image/svg+xml" else f'inline; filename="{image_id}"',
             "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
         }
     )
