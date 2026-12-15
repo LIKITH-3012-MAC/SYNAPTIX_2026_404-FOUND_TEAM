@@ -64,11 +64,12 @@ def generate_otp() -> str:
 
 
 # ── JWT Utilities ─────────────────────────────────────────────
-def create_access_token(user_id: str, role: str, email: str, department: Optional[str] = None) -> str:
+def create_access_token(user_id: str, role: str, email: str, department: Optional[str] = None, token_version: int = 0) -> str:
     """Create a signed JWT access token."""
     payload = {
         "sub": user_id,
         "type": "access",
+        "ver": int(token_version),
         "role": role,
         "email": email,
         "department": department,
@@ -148,12 +149,14 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer_
     from database import get_db
     with get_db() as cursor:
         cursor.execute(
-            "SELECT id, role, email, department, is_active, is_suspended FROM users WHERE id = %s",
+            "SELECT id, role, email, department, is_active, is_suspended, token_version FROM users WHERE id = %s",
             (token_data.get("sub"),)
         )
         user = cursor.fetchone()
     if not user or user.get("is_suspended") or user.get("is_active") is False:
         raise HTTPException(status_code=401, detail="Account is unavailable. Please sign in again.")
+    if int(token_data.get("ver", 0)) != int(user.get("token_version") or 0):
+        raise HTTPException(status_code=401, detail="Session has been revoked. Please sign in again.")
     token_data.update({
         "role": "ngo" if user["role"] == "ngo_operator" else user["role"],
         "email": user.get("email"),
