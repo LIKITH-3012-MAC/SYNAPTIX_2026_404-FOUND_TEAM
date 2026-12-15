@@ -109,32 +109,26 @@ def calculate_priority(
     upvotes: int = 0,
     escalation_level: int = 0,
 ) -> float:
+    """Calculate the documented 0–100 civic priority formula.
+
+    impact 40% + urgency 30% + elapsed SLA age 20% + safety risk 10%.
+    Community report counts and escalation remain separate operational signals.
     """
-    Calculate and return a 0-100 priority score.
-    Formula: reports×2 + urgency×5 + days_unresolved + upvotes + escalation×5 + safety_boost
-    """
-    reference = resolved_at if resolved_at else datetime.now(timezone.utc)
+    reference = resolved_at or datetime.now(timezone.utc)
     if created_at.tzinfo is None:
         created_at = created_at.replace(tzinfo=timezone.utc)
+    if reference.tzinfo is None:
+        reference = reference.replace(tzinfo=timezone.utc)
 
+    impact_component = (max(0, min(int(impact_scale or 0), 1000)) / 1000) * 100 * 0.40
+    urgency_component = (max(1, min(int(urgency or 1), 5)) / 5) * 100 * 0.30
     days_unresolved = max((reference - created_at).total_seconds() / 86400, 0)
+    age_component = (min(days_unresolved / 30, 1.0)) * 100 * 0.20
+    safety_component = max(0.0, min(float(safety_risk_probability or 0.0), 1.0)) * 100 * 0.10
 
-    escalation_weight = escalation_level * 5
-    safety_boost = safety_risk_probability * 10
-
-    raw = (
-        (report_count * 2) +
-        (urgency * 5) +
-        days_unresolved +
-        upvotes +
-        escalation_weight +
-        safety_boost
-    )
-
-    # Normalize — 100 points is theoretical max for well-reported critical issue
-    # Soft cap at 100 using sigmoid-like compression above 80
-    score = min(raw, 100.0)
-    return round(score, 2)
+    return round(min(100.0, max(0.0,
+        impact_component + urgency_component + age_component + safety_component
+    )), 2)
 
 
 def recalculate_issue_priority(issue_id: str) -> float:
@@ -169,16 +163,26 @@ def recalculate_issue_priority(issue_id: str) -> float:
 
 
 def recalculate_all_priorities():
-    """Background job: recalculate priority for all unresolved issues."""
+    """Recalculate active issue scores in one bounded database transaction."""
     with get_db() as cursor:
         cursor.execute(
             """SELECT id, impact_scale, urgency, created_at, safety_risk_probability,
-                      report_count, upvotes, escalation_level
-               FROM issues WHERE status != 'resolved'"""
+                      resolved_at, priority_manual_override
+               FROM issues
+               WHERE status NOT IN ('resolved', 'archived')
+                 AND COALESCE(priority_manual_override, FALSE) = FALSE"""
         )
         issues = cursor.fetchall()
-
-    for issue in issues:
-        recalculate_issue_priority(str(issue["id"]))
-
+        for issue in issues:
+            score = calculate_priority(
+                impact_scale=issue["impact_scale"],
+                urgency=issue["urgency"],
+                created_at=issue["created_at"],
+                safety_risk_probability=issue["safety_risk_probability"] or 0.0,
+                resolved_at=issue.get("resolved_at"),
+            )
+            cursor.execute(
+                "UPDATE issues SET priority_score = %s, updated_at = NOW() WHERE id = %s",
+                (score, issue["id"])
+            )
     print(f"[Priority] Recalculated scores for {len(issues)} issues.")
