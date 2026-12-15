@@ -31,6 +31,8 @@ services:
         sync: false
       - key: VAPID_CLAIMS_EMAIL
         sync: false
+      - key: CORS_ORIGINS
+        value: '["https://resolvit-app-2026.vercel.app","https://www.resolvit-ai.online","https://resolvit-ai.online"]'
       - key: DATABASE_URL
         fromDatabase:
           name: resolvit-db
