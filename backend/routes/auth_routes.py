@@ -416,6 +416,8 @@ def oauth_login(request: Request, payload: OAuthLogin, background_tasks: Backgro
         "token_type": "bearer",
         "user_id": str(user["id"]),
         "username": user["username"],
+        "email": user["email"],
+        "full_name": display_name,
         "role": user["role"],
         "department": user.get("department")
     }
