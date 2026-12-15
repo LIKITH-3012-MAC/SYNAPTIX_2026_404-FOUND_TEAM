@@ -102,7 +102,9 @@ def chat_complaint_intake(
             "message": "Issue intelligently routed and created via AI Copilot",
             "data": _serialize_issue(issue_data, show_email=True)
         }
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Copilot complaint intake failed.")
+        raise HTTPException(status_code=500, detail="Unable to process complaint intake.")
