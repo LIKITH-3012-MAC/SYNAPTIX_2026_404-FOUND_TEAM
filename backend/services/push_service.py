@@ -203,7 +203,7 @@ def send_single_push(
                 logger.info(f"[PUSH-CLEANUP] Pruned expired subscription (HTTP {status_code}): {hostname}")
                 diagnostic_report["pruned_subscription"] = True
             except Exception as db_err:
-                logger.error(f"[PUSH-ERROR] Failed to mark inactive: {db_err}")
+                logger.error("[PUSH-ERROR] Could not deactivate expired subscription.")
 
         diagnostic_report.update({
             "success": False,
@@ -289,7 +289,7 @@ def broadcast_push_notification(
                 )
             subscriptions = cursor.fetchall() or []
     except Exception as db_err:
-        logger.error(f"[PUSH-DB-ERROR] Failed to query subscriptions: {db_err}")
+        logger.error("[PUSH-DB-ERROR] Subscription query failed.")
         return {"success": False, "error": str(db_err), "sent_count": 0, "diagnostics": []}
 
     sent_count = 0
@@ -318,7 +318,7 @@ def broadcast_push_notification(
                 )
             )
     except Exception as log_err:
-        logger.error(f"[PUSH-LOG-ERROR] Failed to log push broadcast: {log_err}")
+        logger.error("[PUSH-LOG-ERROR] Broadcast audit write failed.")
 
     return {
         "success": True,
