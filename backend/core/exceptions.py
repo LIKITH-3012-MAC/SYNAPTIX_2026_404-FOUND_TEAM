@@ -12,7 +12,7 @@ async def global_exception_handler(request: Request, exc: Exception):
         content={
             "success": False,
             "message": "An unexpected internal server error occurred.",
-            "detail": str(exc)
+            "detail": "Internal server error."
         },
     )
 
