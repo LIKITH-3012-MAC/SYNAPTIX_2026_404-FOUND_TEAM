@@ -57,7 +57,8 @@ def email_config_check(current_user: dict = Depends(require_roles("admin"))):
     }
 
 @router.post("/test-email")
-def test_email_delivery(body: dict, current_user: dict = Depends(require_roles("admin"))):
+@limiter.limit("5/hour")
+def test_email_delivery(request: Request, body: dict, current_user: dict = Depends(require_roles("admin"))):
     """POST /api/auth/test-email - Trigger real test email."""
     email = body.get("email", "").strip().lower()
     if not email:
