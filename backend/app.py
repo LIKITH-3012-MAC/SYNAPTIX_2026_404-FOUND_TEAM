@@ -4,13 +4,14 @@ Production-ready FastAPI entry point
 """
 
 import os
-from datetime import datetime, timezone, timezone as dt_timezone
+from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 from apscheduler.schedulers.background import BackgroundScheduler
+import logging
 from slowapi.errors import RateLimitExceeded
 
 # Load .env locally (NOT on Render)
@@ -45,6 +46,26 @@ from routes.push_routes import router as push_router
 # from routes.twitter_auth import router as twitter_router
 from database import execute_schema
 
+logger = logging.getLogger("resolvit.scheduler")
+
+
+def _run_job_with_advisory_lock(job_id: str, job):
+    """Prevent duplicate scheduled work across multiple web-worker instances."""
+    from database import get_db
+    with get_db() as cursor:
+        cursor.execute("SELECT pg_try_advisory_lock(hashtextextended(%s, 0)) AS acquired", (job_id,))
+        acquired = cursor.fetchone()["acquired"]
+        if not acquired:
+            logger.info("Skipping scheduler job %s: another instance owns the lock.", job_id)
+            return
+        try:
+            job()
+        except Exception:
+            logger.exception("Scheduled job %s failed.", job_id)
+        finally:
+            cursor.execute("SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (job_id,))
+
+
 # -----------------------------
 # Lifecycle (Startup/Shutdown)
 # -----------------------------
@@ -55,9 +76,10 @@ async def lifespan(app: FastAPI):
     # 1. Sync Schema
     try:
         execute_schema()
-        print("[DB] Schema sync complete.")
-    except Exception as e:
-        print(f"[DB] Schema sync failed: {e}")
+        print("[DB] Schema initialization finished.")
+    except Exception:
+        logger.exception("Database schema initialization failed.")
+        raise
 
     # 2. Validate Email Config
     from services.email_service import RESEND_API_KEY, RESEND_FROM_EMAIL, is_placeholder
@@ -71,20 +93,24 @@ async def lifespan(app: FastAPI):
     if not GROQ_API_KEY:
         print("[AI-ERROR] Groq API Key is MISSING from environment variables.")
     else:
-        print(f"[AI-TRACE] Groq API Key detected (Length: {len(GROQ_API_KEY)}). Ready.")
+        print("[AI-TRACE] Groq API key configured. Ready.")
 
     # 4. Start Scheduler
     from services.escalation import run_escalation_check
     from services.priority import recalculate_all_priorities
     from services.pressure import recalculate_all_pressure_scores, run_anomaly_detection
 
-    scheduler = BackgroundScheduler()
-    scheduler.add_job(run_escalation_check,            "interval", minutes=10, id="escalation_job")
-    scheduler.add_job(recalculate_all_priorities,      "interval", minutes=30, id="priority_job")
-    scheduler.add_job(recalculate_all_pressure_scores, "interval", minutes=15, id="pressure_job")
-    scheduler.add_job(run_anomaly_detection,           "interval", minutes=60, id="anomaly_job")
+    scheduler = BackgroundScheduler(timezone="UTC")
+    scheduler.add_job(lambda: _run_job_with_advisory_lock("resolvit:escalation", run_escalation_check),
+                      "interval", minutes=10, id="escalation_job", max_instances=1, coalesce=True)
+    scheduler.add_job(lambda: _run_job_with_advisory_lock("resolvit:priority", recalculate_all_priorities),
+                      "interval", minutes=30, id="priority_job", max_instances=1, coalesce=True)
+    scheduler.add_job(lambda: _run_job_with_advisory_lock("resolvit:pressure", recalculate_all_pressure_scores),
+                      "interval", minutes=15, id="pressure_job", max_instances=1, coalesce=True)
+    scheduler.add_job(lambda: _run_job_with_advisory_lock("resolvit:anomaly", run_anomaly_detection),
+                      "interval", minutes=60, id="anomaly_job", max_instances=1, coalesce=True)
     scheduler.start()
-    print("[Scheduler] Started successfully")
+    print("[Scheduler] Started with PostgreSQL advisory locks")
 
     # 5. Route Registry Trace (Production Debug)
     print("\n[ROUTING-AUDIT] Registered Endpoints:")
@@ -173,10 +199,20 @@ def root():
 
 @app.get("/api/health")
 def health():
+    """Readiness probe that verifies PostgreSQL connectivity."""
+    from database import get_db
+    try:
+        with get_db() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+    except Exception:
+        logger.exception("Health check database probe failed.")
+        from fastapi import HTTPException
+        raise HTTPException(status_code=503, detail="Backend dependency unavailable.")
     return {
         "success": True,
         "service": "backend",
-        "status": "online",
+        "status": "ready",
         "version": "1.0.0",
         "timestamp": datetime.now(timezone.utc).isoformat()
     }
