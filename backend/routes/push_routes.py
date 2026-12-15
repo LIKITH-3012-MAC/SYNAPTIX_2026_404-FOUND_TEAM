@@ -113,8 +113,13 @@ def subscribe_device(
             "message": "Push subscription registered successfully",
             "endpoint_preview": payload.endpoint[:40] + "..."
         }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to save push subscription: {str(e)}")
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Unable to save push subscription.")
 
 
 # ----------------------------------------------------
@@ -135,8 +140,13 @@ def unsubscribe_device(payload: UnsubscribePayload, current_user: Dict[str, Any]
             "success": True,
             "message": "Push subscription deactivated successfully"
         }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to deactivate subscription: {str(e)}")
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Unable to update push subscription.")
 
 
 # ----------------------------------------------------
@@ -159,8 +169,13 @@ def push_status(current_user: Dict[str, Any] = Depends(get_current_user)):
             "user_active_subscriptions": user_active,
             "vapid_ready": True
         }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Push service unavailable.")
 
 
 # ----------------------------------------------------
@@ -188,8 +203,13 @@ def send_test_push(
                     (current_user["sub"],)
                 )
             sub_data = cursor.fetchone()
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Push service unavailable.")
 
     if not sub_data:
         raise HTTPException(status_code=404, detail="No active push subscription found to deliver test notification.")
