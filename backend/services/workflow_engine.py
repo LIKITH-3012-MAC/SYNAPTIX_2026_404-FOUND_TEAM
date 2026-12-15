@@ -121,7 +121,8 @@ class WorkflowEngine:
                 "cluster_id": issue.get("cluster_id")
             },
             title=payload.title,
-            description=payload.description
+            description=payload.description,
+            cursor=cursor,
         )
 
         return issue
