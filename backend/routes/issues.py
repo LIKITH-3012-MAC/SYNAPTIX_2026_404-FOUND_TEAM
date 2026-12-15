@@ -772,7 +772,7 @@ def escalate_issue(issue_id: str, background_tasks: BackgroundTasks, note: Optio
                     updated_by_name=admin_name
                 )
     except Exception as e:
-        print(f"[EMAIL ERR] {e}")
+        print("[EMAIL] Issue notification could not be scheduled.")
 
     return {
         "success": True,
