@@ -1,0 +1,42 @@
+name: Backend Security Regression
+
+on:
+  pull_request:
+    paths:
+      - "backend/**"
+      - "database/**"
+      - "render.yaml"
+      - ".github/workflows/backend-security-regression.yml"
+  push:
+    branches:
+      - main
+      - fix/backend-security-hardening
+    paths:
+      - "backend/**"
+      - "database/**"
+      - "render.yaml"
+
+permissions:
+  contents: read
+
+jobs:
+  backend-checks:
+    runs-on: ubuntu-latest
+    env:
+      SECRET_KEY: "ci-only-secret-key-with-more-than-thirty-two-bytes"
+      DATABASE_URL: "postgresql://ci:ci@127.0.0.1:5432/ci"
+      AUTH0_DOMAIN: "example.auth0.com"
+      AUTH0_AUDIENCE: "ci-client-id"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.txt
+      - name: Compile backend Python files
+        run: python -m compileall -q backend
+      - name: Run security regression tests
+        run: pytest -q backend/tests
