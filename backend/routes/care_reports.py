@@ -156,7 +156,14 @@ def resolve_report(report_id: str, payload: ReportResolve, background_tasks: Bac
 
 @router.post("/reports/{report_id}/notes", tags=["Care Reports"])
 def add_report_note(report_id: str, payload: ReportNoteCreate, current_user: dict = Depends(get_current_user)):
-    """Add an operational note. Visibility can be set to 'internal' or 'public'."""
+    """Add a note only to a report the caller is authorized to access."""
+    if current_user.get("role") not in ("admin", "ngo", "citizen"):
+        raise HTTPException(403, "Not authorized to add report notes.")
+    if payload.visibility_scope not in ("internal", "public"):
+        raise HTTPException(400, "Invalid note visibility.")
+    if current_user["role"] == "citizen":
+        payload.visibility_scope = "public"
+        payload.note_type = "citizen_comment"
     try:
         # Check permissions
         with get_db() as cursor:
@@ -198,44 +205,65 @@ def add_report_note(report_id: str, payload: ReportNoteCreate, current_user: dic
 
 @router.get("/reports/{report_id}/history", tags=["Care Reports"])
 def get_report_history(report_id: str, current_user: dict = Depends(get_current_user)):
-    """Retrieve full audit trail and status evolution for a report."""
-    try:
-        with get_db() as cursor:
-            # Visibility check (same logic as detail view)
-            cursor.execute("SELECT * FROM report_status_history WHERE report_id = %s ORDER BY created_at DESC", (report_id,))
-            history = cursor.fetchall()
-            cursor.execute("SELECT * FROM report_notes WHERE report_id = %s ORDER BY created_at DESC", (report_id,))
-            notes = cursor.fetchall()
-            
-            # Filter notes for Citizens
-            if current_user["role"] == 'citizen':
-                notes = [n for n in notes if n["visibility_scope"] == "public"]
-                
-            return {
-                "status_history": history,
-                "notes": notes
-            }
-    except Exception as e: raise HTTPException(500, str(e))
+    """Return report history only to its owner or authorized operational staff."""
+    role = current_user.get("role")
+    with get_db() as cursor:
+        cursor.execute("SELECT user_id, assigned_ngo_id FROM reports WHERE id = %s", (report_id,))
+        report = cursor.fetchone()
+        if not report:
+            raise HTTPException(404, "Report not found.")
+        allowed = role == "admin" or str(report["user_id"]) == current_user["sub"]
+        if role == "ngo":
+            cursor.execute(
+                "SELECT 1 FROM ngo_operators WHERE user_id = %s AND ngo_id = %s AND is_active = TRUE",
+                (current_user["sub"], report["assigned_ngo_id"])
+            )
+            allowed = cursor.fetchone() is not None
+        if not allowed:
+            raise HTTPException(403, "Not authorized to view this report history.")
+        cursor.execute("SELECT * FROM report_status_history WHERE report_id = %s ORDER BY created_at DESC", (report_id,))
+        history = cursor.fetchall()
+        cursor.execute("SELECT * FROM report_notes WHERE report_id = %s ORDER BY created_at DESC", (report_id,))
+        notes = cursor.fetchall()
+    if role == "citizen":
+        notes = [note for note in notes if note["visibility_scope"] == "public"]
+    return {"status_history": history, "notes": notes}
 
 
 @router.get("/map-data", tags=["Care Intelligence"])
 def get_care_map_data(current_user: dict = Depends(get_current_user)):
-    """Fetch geo-points for real-time GIS dashboard. Enforce visibility based on role."""
+    """Return only map records the current role is permitted to see."""
+    role = current_user.get("role")
     try:
         with get_db() as cursor:
-            if current_user["role"] == 'admin':
-                cursor.execute("SELECT id, latitude, longitude, status, urgency_score, complaint_code, title FROM reports WHERE latitude IS NOT NULL")
-            elif current_user["role"] == 'ngo':
-                cursor.execute("SELECT ngo_id FROM ngo_operators WHERE user_id = %s", (current_user["sub"],))
+            if role == "admin":
+                cursor.execute(
+                    "SELECT id, latitude, longitude, status, urgency_score, complaint_code, title FROM reports WHERE latitude IS NOT NULL"
+                )
+            elif role == "ngo":
+                cursor.execute(
+                    "SELECT ngo_id FROM ngo_operators WHERE user_id = %s AND is_active = TRUE",
+                    (current_user["sub"],)
+                )
                 op = cursor.fetchone()
-                if not op: return []
-                cursor.execute("SELECT id, latitude, longitude, status, urgency_score, complaint_code, title FROM reports WHERE assigned_ngo_id = %s AND latitude IS NOT NULL", (op["ngo_id"],))
+                if not op:
+                    return []
+                cursor.execute(
+                    """SELECT id, latitude, longitude, status, urgency_score, complaint_code, title
+                       FROM reports WHERE assigned_ngo_id = %s AND latitude IS NOT NULL""",
+                    (op["ngo_id"],)
+                )
             else:
-                # Citizens see public aggregated data (or their own)
-                cursor.execute("SELECT id, latitude, longitude, status, urgency_score, complaint_code, title FROM reports WHERE latitude IS NOT NULL")
-            
+                cursor.execute(
+                    """SELECT id, latitude, longitude, status, urgency_score, complaint_code, title
+                       FROM reports WHERE user_id = %s AND latitude IS NOT NULL""",
+                    (current_user["sub"],)
+                )
             return cursor.fetchall()
-    except Exception as e: raise HTTPException(500, str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(500, "Unable to load care map data.")
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -290,9 +318,9 @@ def list_volunteers(
     languages: str = None,
     region: str = None,
     status_filter: str = None,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_roles("admin", "ngo"))
 ):
-    """Search/filter volunteers from DB. Accessible to admin and ngo."""
+    """Search/filter volunteers, scoped to the caller's NGO when applicable."""
     try:
         with get_db() as cursor:
             conditions = []
@@ -311,6 +339,10 @@ def list_volunteers(
                 conditions.append("v.availability_status = %s")
                 params.append(status_filter)
             
+            if current_user["role"] == "ngo":
+                conditions.append("v.ngo_id IN (SELECT ngo_id FROM ngo_operators WHERE user_id = %s AND is_active = TRUE)")
+                params.append(current_user["sub"])
+
             where_clause = ""
             if conditions:
                 where_clause = "WHERE " + " AND ".join(conditions)
@@ -358,7 +390,7 @@ def create_volunteer(payload: VolunteerCreate, current_user: dict = Depends(requ
 # ═══════════════════════════════════════════════════════════════════
 
 @router.get("/admin/overview", tags=["Care Admin"])
-def care_overview(current_user: dict = Depends(get_current_user)):
+def care_overview(current_user: dict = Depends(require_roles("admin"))):
     """Real-time DB-backed overview stats for the Care dashboard."""
     try:
         with get_db() as cursor:
@@ -404,7 +436,7 @@ def care_overview(current_user: dict = Depends(get_current_user)):
 # ═══════════════════════════════════════════════════════════════════
 
 @router.get("/admin/timeline", tags=["Care Admin"])
-def ops_timeline(current_user: dict = Depends(get_current_user)):
+def ops_timeline(current_user: dict = Depends(require_roles("admin"))):
     """Merged timeline of audits, status changes, and broadcasts."""
     try:
         with get_db() as cursor:
