@@ -305,7 +305,7 @@ def login(request: Request, payload: UserLogin):
     with get_db() as cursor:
         cursor.execute(
             """
-            SELECT id, email, password_hash, role, username, department, is_suspended, auth_provider
+            SELECT id, email, password_hash, role, username, department, is_suspended, auth_provider, token_version
             FROM users WHERE email = %s
             """,
             (email,)
@@ -337,7 +337,8 @@ def login(request: Request, payload: UserLogin):
         user_id=str(user["id"]),
         role=user["role"],
         email=user["email"],
-        department=user["department"]
+        department=user["department"],
+        token_version=user["token_version"]
     )
 
     return {
@@ -367,14 +368,14 @@ def oauth_login(request: Request, payload: OAuthLogin, background_tasks: Backgro
     is_new_user = False
     with get_db() as cursor:
         cursor.execute(
-            "SELECT id, email, role, username, department, is_suspended, is_active FROM users WHERE auth_provider = 'auth0' AND auth_provider_id = %s",
+            "SELECT id, email, role, username, department, is_suspended, is_active, token_version FROM users WHERE auth_provider_id = %s",
             (provider_id,)
         )
         user = cursor.fetchone()
 
         if not user:
             cursor.execute(
-                "SELECT id, email, role, username, department, is_suspended, is_active, auth_provider FROM users WHERE lower(email) = %s",
+                "SELECT id, email, role, username, department, is_suspended, is_active, auth_provider, token_version FROM users WHERE lower(email) = %s",
                 (email,)
             )
             user = cursor.fetchone()
@@ -396,7 +397,7 @@ def oauth_login(request: Request, payload: OAuthLogin, background_tasks: Backgro
                     """INSERT INTO users
                        (full_name, username, email, auth_provider, auth_provider_id, profile_picture, role)
                        VALUES (%s, %s, %s, 'auth0', %s, %s, 'citizen')
-                       RETURNING id, role, username, email, department, is_suspended, is_active""",
+                       RETURNING id, role, username, email, department, is_suspended, is_active, token_version""",
                     (display_name, username, email, provider_id, picture)
                 )
                 user = cursor.fetchone()
@@ -408,7 +409,8 @@ def oauth_login(request: Request, payload: OAuthLogin, background_tasks: Backgro
         user_id=str(user["id"]),
         role=user["role"],
         email=user["email"],
-        department=user.get("department")
+        department=user.get("department"),
+        token_version=user.get("token_version", 0)
     )
     if is_new_user:
         trigger_welcome_email(background_tasks, str(user["id"]), email, display_name, "auth0")
