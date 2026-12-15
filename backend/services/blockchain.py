@@ -24,6 +24,38 @@ def _get_last_hash(cursor, issue_id: str) -> str:
     return row["hash"] if row else "0" * 64  # Genesis block
 
 
+def _append_event(cursor, issue_id, event_type, actor_id, old_value, new_value):
+    # Transaction-scoped lock serializes writes and keeps the chain in one transaction.
+    cursor.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+        (str(issue_id),)
+    )
+    previous_hash = _get_last_hash(cursor, issue_id)
+    payload = {
+        "issue_id": str(issue_id),
+        "event_type": event_type,
+        "actor_id": str(actor_id) if actor_id else None,
+        "old_value": old_value,
+        "new_value": new_value,
+        "timestamp": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+    }
+    computed_hash = _compute_hash(previous_hash, payload)
+    cursor.execute(
+        """
+        INSERT INTO audit_logs
+            (issue_id, event_type, actor_id, old_value, new_value, hash, previous_hash, timestamp)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        """,
+        (
+            issue_id, event_type, actor_id,
+            json.dumps(old_value, default=str) if old_value else None,
+            json.dumps(new_value, default=str) if new_value else None,
+            computed_hash, previous_hash, payload["timestamp"],
+        )
+    )
+    return computed_hash
+
+
 def log_event(
     issue_id: str,
     event_type: str,
@@ -31,53 +63,14 @@ def log_event(
     old_value: dict = None,
     new_value: dict = None,
     title: str = "",
-    description: str = ""
+    description: str = "",
+    cursor=None,
 ):
-    """
-    Append a new immutable audit event to the blockchain log.
-    Each entry is chained to the previous via SHA-256 hash.
-    """
-    with get_db() as cursor:
-        # Serialize writes per issue so concurrent events cannot fork the chain.
-        cursor.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-            (str(issue_id),)
-        )
-        previous_hash = _get_last_hash(cursor, issue_id)
-
-        # Hash payload — must match exactly what verify_chain_integrity reconstructs.
-        # title/description are NOT included because they are not stored in the DB
-        # and therefore cannot be recovered during chain verification.
-        payload = {
-            "issue_id":   str(issue_id),
-            "event_type": event_type,
-            "actor_id":   str(actor_id) if actor_id else None,
-            "old_value":  old_value,
-            "new_value":  new_value,
-            "timestamp":  datetime.now(timezone.utc).isoformat(timespec="microseconds")
-        }
-
-        computed_hash = _compute_hash(previous_hash, payload)
-
-        cursor.execute(
-            """
-            INSERT INTO audit_logs
-                (issue_id, event_type, actor_id, old_value, new_value, hash, previous_hash, timestamp)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-            """,
-            (
-                issue_id,
-                event_type,
-                actor_id,
-                json.dumps(old_value, default=str) if old_value else None,
-                json.dumps(new_value, default=str) if new_value else None,
-                computed_hash,
-                previous_hash,
-                payload["timestamp"]
-            )
-        )
-
-    return computed_hash
+    """Append an audit event, optionally inside the caller's transaction."""
+    if cursor is not None:
+        return _append_event(cursor, issue_id, event_type, actor_id, old_value, new_value)
+    with get_db() as db_cursor:
+        return _append_event(db_cursor, issue_id, event_type, actor_id, old_value, new_value)
 
 
 def get_audit_chain(issue_id: str) -> list:
