@@ -141,18 +141,13 @@ const Auth0Integration = {
         ? BASE_URL
         : (window.BASE_URL || "https://synaptix-2026-404-found-team-9svx.onrender.com");
 
-    const payload = {
-      email:
-        auth0User.email ||
-        `${auth0User.nickname || auth0User.sub.split("|").pop()}@oauth.resolvit-ai.online`,
-      name:
-        auth0User.name ||
-        auth0User.nickname ||
-        (auth0User.email ? auth0User.email.split("@")[0] : "Citizen"),
-      provider,
-      provider_id: auth0User.sub,
-      picture: auth0User.picture || ""
-    };
+    const tokenClaims = await this._client.getIdTokenClaims();
+    const idToken = tokenClaims && tokenClaims.__raw;
+    if (!idToken) {
+      throw new Error("Auth0 did not return a signed ID token. Please sign in again.");
+    }
+    // Identity, email and provider subject are verified by the backend from this token.
+    const payload = { id_token: idToken, provider: "auth0" };
 
     let data;
     if (typeof API !== "undefined" && API.post) {
@@ -190,9 +185,9 @@ const Auth0Integration = {
         role: data.role,
         department: data.department || null,
         picture: auth0User.picture || "",
-        auth_provider: provider,
-        email: payload.email,
-        name: payload.name
+        auth_provider: "auth0",
+        email: data.email || auth0User.email || null,
+        name: data.full_name || auth0User.name || auth0User.nickname || null
       })
     );
 
