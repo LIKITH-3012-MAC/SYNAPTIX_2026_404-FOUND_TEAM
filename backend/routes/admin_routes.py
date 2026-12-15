@@ -4,12 +4,12 @@ Specialized operations for managing citizens and authorities.
 """
 from fastapi import APIRouter, HTTPException, Depends, Query, BackgroundTasks
 import json
-from typing import Optional, List, Any
+from typing import Optional, List, Any, Literal
 from datetime import datetime
 from psycopg2.extras import Json
 import logging
 from models import UserResponse, MessageResponse, DataResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from database import get_db
 from auth import require_roles
 from services.email_service import send_issue_update_email, get_email_health_stats, dispatch_email_task
@@ -84,25 +84,30 @@ def get_citizen_detail(user_id: str, current_admin: dict = Depends(require_roles
     }
 
 class CreditPayload(BaseModel):
-    delta: int
-    note: str
+    delta: int = Field(..., ge=-100000, le=100000)
+    note: str = Field(..., min_length=1, max_length=500)
 
 @router.post("/citizens/{user_id}/credits", response_model=MessageResponse)
 def adjust_credits(user_id: str, payload: CreditPayload, current_admin: dict = Depends(require_roles("admin"))):
     """Grant or deduct civic credits."""
     with get_db() as cursor:
-        # Update user
+        cursor.execute("SELECT points_cache FROM users WHERE id = %s FOR UPDATE", (user_id,))
+        target = cursor.fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="User not found.")
+        old_points = int(target["points_cache"] or 0)
+        new_points = max(0, old_points + payload.delta)
+        actual_delta = new_points - old_points
         cursor.execute(
-            "UPDATE users SET points_cache = points_cache + %s WHERE id = %s",
-            (payload.delta, user_id)
+            "UPDATE users SET points_cache = %s WHERE id = %s",
+            (new_points, user_id)
         )
-        # Record activity
         cursor.execute(
             """
             INSERT INTO citizen_activity (user_id, action, credits_delta, note)
             VALUES (%s, 'admin_adjustment', %s, %s)
             """,
-            (user_id, payload.delta, payload.note)
+            (user_id, actual_delta, payload.note)
         )
     return {
         "success": True,
@@ -110,8 +115,8 @@ def adjust_credits(user_id: str, payload: CreditPayload, current_admin: dict = D
     }
 
 class UserStatusPayload(BaseModel):
-    status: str
-    reason: Optional[str] = None
+    status: Literal["active", "suspended"]
+    reason: Optional[str] = Field(None, max_length=500)
 
 @router.patch("/users/{user_id}/status", response_model=MessageResponse)
 def suspend_user(user_id: str, payload: UserStatusPayload, current_admin: dict = Depends(require_roles("admin"))):
