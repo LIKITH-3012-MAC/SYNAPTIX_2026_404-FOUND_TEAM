@@ -206,8 +206,14 @@ async def export_single_issue_pdf(
     if not issue:
         raise HTTPException(status_code=404, detail="Issue not found.")
         
-    # Security check: User can only download their own issue unless Admin
-    if str(issue["reporter_id"]) != current_user["sub"] and current_user["role"] != "admin":
+    # Citizens can export their own reports; staff can export only assigned work.
+    is_owner = str(issue["reporter_id"]) == current_user["sub"]
+    is_admin = current_user.get("role") == "admin"
+    is_assigned_authority = (
+        current_user.get("role") == "authority"
+        and str(issue.get("assigned_authority_id")) == current_user["sub"]
+    )
+    if not (is_owner or is_admin or is_assigned_authority):
         raise HTTPException(status_code=403, detail="Unauthorized export request.")
 
     pdf_bytes = create_issue_pdf([issue], user_data)
