@@ -93,7 +93,7 @@ def chat_complaint_intake(
                     name = user["full_name"] or user["username"] or "Citizen"
                     send_issue_creation_email(background_tasks, to_email, name, issue_data)
         except Exception as mail_err:
-            print(f"[EMAIL-INIT-ERR] Failed to schedule issue creation email from chat: {mail_err}")
+            print("[EMAIL-INIT-ERR] Complaint confirmation email could not be scheduled.")
 
         # Use issues.py serializer to format output safely
         from routes.issues import _serialize_issue
