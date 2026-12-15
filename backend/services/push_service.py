@@ -126,9 +126,17 @@ def send_single_push(
     Delivers an encrypted WebPush payload to a single endpoint.
     Returns comprehensive diagnostic telemetry detailing every step of execution.
     """
-    keys = get_or_create_vapid_keys()
     endpoint = subscription_info.get("endpoint", "")
-    
+    parsed = urlparse(endpoint)
+    allowed_hosts = ("fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com", "wns.windows.com")
+    hostname = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not any(hostname == host or hostname.endswith("." + host) for host in allowed_hosts):
+        return {"success": False, "status_code": 400, "message": "Unapproved push endpoint."}
+    try:
+        keys = get_or_create_vapid_keys()
+    except RuntimeError:
+        return {"success": False, "status_code": 503, "message": "Push notifications are not configured."}
+
     formatted_sub = {
         "endpoint": endpoint,
         "keys": {
