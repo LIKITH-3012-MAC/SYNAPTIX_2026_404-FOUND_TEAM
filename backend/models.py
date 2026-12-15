@@ -3,7 +3,7 @@ RESOLVIT - Pydantic Models
 Request/Response schemas for all API endpoints
 """
 from pydantic import BaseModel, EmailStr, Field, field_validator
-from typing import Optional, List, Any
+from typing import Optional, List, Any, Literal
 from datetime import datetime
 from uuid import UUID
 from enum import Enum
