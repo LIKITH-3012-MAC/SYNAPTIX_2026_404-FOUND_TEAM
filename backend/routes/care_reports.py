@@ -51,8 +51,13 @@ def create_report(payload: ReportCreate, current_user: dict = Depends(require_ro
                 (current_user["sub"], current_user["role"], "report_created", "report", report["id"])
             )
             return _serialize_report(report)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 @router.get("/reports/mine", response_model=List[ReportResponse], tags=["Care Reports"])
 def list_my_reports(current_user: dict = Depends(get_current_user)):
@@ -60,8 +65,13 @@ def list_my_reports(current_user: dict = Depends(get_current_user)):
         with get_db() as cursor:
             cursor.execute("SELECT * FROM reports WHERE user_id = %s ORDER BY created_at DESC", (current_user["sub"],))
             return [_serialize_report(r) for r in cursor.fetchall()]
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 @router.get("/admin/reports", response_model=List[ReportResponse], tags=["Care Admin"])
 def admin_list_reports(current_user: dict = Depends(require_roles("admin"))):
@@ -69,8 +79,13 @@ def admin_list_reports(current_user: dict = Depends(require_roles("admin"))):
         with get_db() as cursor:
             cursor.execute("SELECT * FROM reports ORDER BY created_at DESC")
             return [_serialize_report(r) for r in cursor.fetchall()]
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 
 @router.get("/ngo/reports", response_model=List[ReportResponse], tags=["Care NGO"])
@@ -85,8 +100,13 @@ def list_assigned_reports(current_user: dict = Depends(require_roles("ngo"))):
             
             cursor.execute("SELECT * FROM reports WHERE assigned_ngo_id = %s ORDER BY created_at DESC", (op_data["ngo_id"],))
             return [_serialize_report(r) for r in cursor.fetchall()]
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 @router.get("/admin/reports/{report_id}", response_model=ReportResponse, tags=["Care Admin"])
 def admin_get_report(report_id: str, current_user: dict = Depends(require_roles("admin"))):
@@ -97,7 +117,13 @@ def admin_get_report(report_id: str, current_user: dict = Depends(require_roles(
             if not r: raise HTTPException(404, "Report not found")
             return _serialize_report(r)
     except HTTPException: raise
-    except Exception as e: raise HTTPException(500, str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 @router.patch("/admin/reports/{report_id}/status", tags=["Care Admin"])
 def update_report_status(report_id: str, payload: ReportStatusUpdate, current_user: dict = Depends(require_roles("admin"))):
@@ -114,7 +140,13 @@ def update_report_status(report_id: str, payload: ReportStatusUpdate, current_us
             cursor.execute("INSERT INTO report_status_history (report_id, old_status, new_status, changed_by_user_id, changed_by_role, change_reason, note) VALUES (%s, %s, %s, %s, %s, %s, %s)",
                            (report_id, old_status, payload.status, current_user["sub"], current_user["role"], payload.change_reason, payload.note))
             return {"success": True, "report": _serialize_report(rep)}
-    except Exception as e: raise HTTPException(500, str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 @router.post("/admin/reports/{report_id}/assign-ngo", tags=["Care Admin"])
 def assign_ngo(report_id: str, payload: ReportAssignNGO, current_user: dict = Depends(require_roles("admin"))):
@@ -128,7 +160,13 @@ def assign_ngo(report_id: str, payload: ReportAssignNGO, current_user: dict = De
             cursor.execute("INSERT INTO ngo_assignment_log (report_id, ngo_id, assigned_by_admin_id, assignment_reason) VALUES (%s, %s, %s, %s)",
                            (report_id, payload.ngo_id, current_user["sub"], payload.assignment_reason))
             return _serialize_report(rep)
-    except Exception as e: raise HTTPException(500, str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 @router.post("/admin/reports/{report_id}/resolve", tags=["Care Admin"])
 def resolve_report(report_id: str, payload: ReportResolve, background_tasks: BackgroundTasks, current_user: dict = Depends(require_roles("admin"))):
@@ -152,7 +190,13 @@ def resolve_report(report_id: str, payload: ReportResolve, background_tasks: Bac
                         VALUES (%s, %s, %s, %s, %s, %s, %s)
                     """, (report_id, user["email"], "resolution", "Resolvit Care: Report Resolved", body, "sent", current_user["sub"]))
             return _serialize_report(rep)
-    except Exception as e: raise HTTPException(500, str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 @router.post("/reports/{report_id}/notes", tags=["Care Reports"])
 def add_report_note(report_id: str, payload: ReportNoteCreate, current_user: dict = Depends(get_current_user)):
@@ -200,7 +244,13 @@ def add_report_note(report_id: str, payload: ReportNoteCreate, current_user: dic
             )
             return note
     except HTTPException: raise
-    except Exception as e: raise HTTPException(500, str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 
 @router.get("/reports/{report_id}/history", tags=["Care Reports"])
@@ -293,8 +343,13 @@ def create_broadcast(payload: BroadcastAlertCreate, current_user: dict = Depends
                 (current_user["sub"], current_user["role"], "broadcast_sent", "broadcast_alert", broadcast["id"])
             )
             return {"success": True, "broadcast": broadcast}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 
 @router.get("/admin/broadcasts", tags=["Care Admin"])
@@ -304,8 +359,13 @@ def list_broadcasts(current_user: dict = Depends(require_roles("admin"))):
         with get_db() as cursor:
             cursor.execute("SELECT * FROM broadcast_alerts ORDER BY created_at DESC LIMIT 50")
             return cursor.fetchall()
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -356,8 +416,13 @@ def list_volunteers(
                 LIMIT 100
             """, tuple(params))
             return cursor.fetchall()
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 
 @router.post("/admin/volunteers", tags=["Care Admin"])
@@ -427,8 +492,13 @@ def care_overview(current_user: dict = Depends(require_roles("admin"))):
                 "lives_impacted": lives_impacted,
                 "recent_activity": recent_activity
             }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -463,8 +533,13 @@ def ops_timeline(current_user: dict = Depends(require_roles("admin"))):
                 LIMIT 30
             """)
             return cursor.fetchall()
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 
 @router.patch("/ngo/reports/{report_id}/status", tags=["Care NGO"])
@@ -508,5 +583,11 @@ def ngo_update_report_status(report_id: str, payload: ReportStatusUpdate, curren
             )
             return {"success": True, "report": _serialize_report(rep)}
     except HTTPException: raise
-    except Exception as e: raise HTTPException(500, str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
