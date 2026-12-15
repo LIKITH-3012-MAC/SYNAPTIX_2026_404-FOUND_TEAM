@@ -158,6 +158,18 @@ def create_ngo_officer(
             if not user_id:
                 raise HTTPException(status_code=400, detail="Either user_id or email must be provided.")
 
+            cursor.execute(
+                "SELECT role, is_active, is_suspended FROM users WHERE id = %s FOR UPDATE",
+                (user_id,)
+            )
+            target_user = cursor.fetchone()
+            if not target_user:
+                raise HTTPException(status_code=404, detail="User not found.")
+            if target_user["role"] not in ("citizen", "ngo", "ngo_operator"):
+                raise HTTPException(status_code=409, detail="Only citizen accounts can be promoted to NGO operator.")
+            if not target_user["is_active"] or target_user["is_suspended"]:
+                raise HTTPException(status_code=409, detail="Inactive accounts cannot be promoted.")
+
             ngo_id = payload.ngo_id.strip()
             try:
                 UUID(ngo_id)
