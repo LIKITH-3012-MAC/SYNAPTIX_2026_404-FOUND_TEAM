@@ -7,7 +7,7 @@ Enforces strict security: users only export their own reports.
 import io
 import pandas as pd
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Depends, Query, Response
+from fastapi import APIRouter, HTTPException, Depends, Query, Response, Request
 from fastapi.responses import StreamingResponse
 from datetime import datetime, timezone
 from fpdf import FPDF
@@ -108,6 +108,7 @@ def create_issue_pdf(issues, user):
 @router.get("/issues/csv")
 @limiter.limit("5/hour")
 async def export_issues_csv(
+    request: Request,
     status: Optional[str] = None,
     category: Optional[str] = None,
     current_user: dict = Depends(get_current_user)
@@ -195,6 +196,7 @@ async def export_issues_pdf(
 @router.get("/issue/{issue_id}/pdf")
 @limiter.limit("5/hour")
 async def export_single_issue_pdf(
+    request: Request,
     issue_id: str,
     current_user: dict = Depends(get_current_user)
 ):
