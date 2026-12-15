@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException, status, Depends, Request, Query, B
 from pydantic import BaseModel, EmailStr, Field
 from datetime import datetime, timedelta, timezone
 import os
+import hmac
 
 from database import get_db
 from models import MessageResponse, UserLogin, OAuthLogin, UserResponse
@@ -105,7 +106,7 @@ def send_signup_otp(request: Request, body: SendOTPRequest, background_tasks: Ba
             INSERT INTO email_verification_otps (email, otp_hash, expires_at, purpose, requested_ip, user_agent)
             VALUES (%s, %s, %s, 'signup', %s, %s) RETURNING id
             """,
-            (email, otp_hash, expires_at, request.client.host, request.headers.get("user-agent"))
+            (email, otp_hash, expires_at, request.client.host if request.client else None, request.headers.get("user-agent"))
         )
         otp_record_id = cursor.fetchone()['id']
         print(f"[EMAIL-TRACE] otp generated and row {otp_record_id} inserted")
@@ -131,7 +132,8 @@ def register_legacy_alias(request: Request, body: SendOTPRequest, background_tas
 
 # ── Step 2: Verify OTP ─────────────────────────────────────────
 @router.post("/verify-signup-otp")
-def verify_signup_otp(payload: VerifyOTPRequest):
+@limiter.limit("10/minute")
+def verify_signup_otp(request: Request, payload: VerifyOTPRequest):
     """
     POST /api/auth/verify-signup-otp
     1. Normalize Email
@@ -143,7 +145,7 @@ def verify_signup_otp(payload: VerifyOTPRequest):
     email = payload.email.strip().lower()
     otp_input = payload.otp.strip()
     
-    print(f"[OTP-TRACE] verify-signup-otp called for: {email}")
+    print("[OTP-TRACE] Signup OTP verification requested.")
     
     with get_db() as cursor:
         # Fetch latest active record
@@ -177,7 +179,7 @@ def verify_signup_otp(payload: VerifyOTPRequest):
 
         # Guard: Hash Comparison
         input_hash = hash_token(otp_input)
-        if input_hash != row["otp_hash"]:
+        if not hmac.compare_digest(input_hash, row["otp_hash"]):
             print(f"[OTP-TRACE] hash comparison failure for id {otp_id}")
             cursor.execute("UPDATE email_verification_otps SET attempt_count = attempt_count + 1 WHERE id = %s", (otp_id,))
             return {"success": False, "message": "Invalid verification code."}
@@ -199,7 +201,8 @@ def verify_signup_otp(payload: VerifyOTPRequest):
 
 # ── Step 3: Complete Signup ────────────────────────────────────
 @router.post("/complete-signup", status_code=200)
-def complete_signup(payload: CompleteSignupRequest, background_tasks: BackgroundTasks):
+@limiter.limit("5/minute")
+def complete_signup(request: Request, payload: CompleteSignupRequest, background_tasks: BackgroundTasks):
     """
     POST /api/auth/complete-signup
     1. Validate Signup Token
@@ -297,7 +300,7 @@ def login(request: Request, payload: UserLogin):
     (Used alongside Auth0 for hybrid local/cloud auth).
     """
     email = payload.email.strip().lower()
-    print(f"[AUTH-TRACE] Login attempt for: {email}")
+    print("[AUTH-TRACE] Password login attempt.")
 
     with get_db() as cursor:
         cursor.execute(
@@ -310,26 +313,26 @@ def login(request: Request, payload: UserLogin):
         user = cursor.fetchone()
 
     if not user:
-        print(f"[AUTH-TRACE] User {email} not found.")
+        print("[AUTH-TRACE] Password login rejected.")
         raise HTTPException(status_code=401, detail="Invalid email or password.")
 
     if user["is_suspended"]:
-        print(f"[AUTH-TRACE] User {email} is suspended.")
+        print("[AUTH-TRACE] Suspended account login rejected.")
         raise HTTPException(status_code=403, detail="Your account has been suspended.")
 
     if user["auth_provider"] != "database":
-        print(f"[AUTH-TRACE] User {email} uses {user['auth_provider']} (not database).")
+        print("[AUTH-TRACE] Password login rejected for external identity provider.")
         raise HTTPException(
             status_code=400, 
             detail=f"Please sign in using your {user['auth_provider']} account."
         )
 
     if not verify_password(payload.password, user["password_hash"]):
-        print(f"[AUTH-TRACE] Password mismatch for {email}.")
+        print("[AUTH-TRACE] Password verification failed.")
         raise HTTPException(status_code=401, detail="Invalid email or password.")
 
     # Success!
-    print(f"[AUTH-TRACE] Login success for {email} (ID: {user['id']})")
+    print("[AUTH-TRACE] Password login successful.")
     access_token = create_access_token(
         user_id=str(user["id"]),
         role=user["role"],
@@ -489,12 +492,12 @@ def forgot_password(payload: ForgotPasswordRequest, background_tasks: Background
         
         if not user:
             # Silent fail for security, but log it internally
-            print(f"[AUTH-TRACE] USER_NOT_FOUND for: {email}")
+            print("[AUTH-TRACE] Password reset request has no matching account.")
             return {"success": True, "message": "If an account exists, a reset link has been sent."}
 
         # Handle OAuth users
         if user["auth_provider"] != "database":
-            print(f"[AUTH-TRACE] USER_FOUND but OAuth-only for: {email}")
+            print("[AUTH-TRACE] Password reset skipped for external-only account.")
             # Even for OAuth users, we return "success" to avoid enumeration, 
             # but we can choose whether to send an email or not.
             # Best practice: send an email saying "You usually log in with Google".
@@ -505,7 +508,7 @@ def forgot_password(payload: ForgotPasswordRequest, background_tasks: Background
                 print(f"[AUTH-TRACE] Skipping email: OAuth user with NO local password.")
                 return {"success": True, "message": "If an account exists, a reset link has been sent."}
 
-        print(f"[AUTH-TRACE] USER_FOUND (ID: {user['id']}, Provider: {user['auth_provider']})")
+        print("[AUTH-TRACE] Password reset account found.")
 
         token = generate_reset_token()
         token_hash = hash_token(token)
