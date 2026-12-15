@@ -2,7 +2,8 @@
 RESOLVIT - Feedback Routes
 POST /api/feedback
 """
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from core.security import limiter
 from models import AppFeedbackCreate, MessageResponse
 from database import get_db
 from auth import get_current_user
@@ -11,7 +12,8 @@ import uuid
 router = APIRouter()
 
 @router.post("", response_model=MessageResponse)
-def submit_feedback(payload: AppFeedbackCreate, current_user: dict = Depends(get_current_user)):
+@limiter.limit("5/hour")
+def submit_feedback(request: Request, payload: AppFeedbackCreate, current_user: dict = Depends(get_current_user)):
     """Submit app feedback (UI/UX/Experience). Only for logged-in users."""
     user_id = current_user["sub"]
     
