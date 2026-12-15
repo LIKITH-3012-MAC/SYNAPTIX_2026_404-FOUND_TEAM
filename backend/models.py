@@ -431,6 +431,6 @@ class NGOAssignmentCreate(BaseModel):
 
 
 class NGOUpdateStatus(BaseModel):
-    status: str
-    update_message: Optional[str] = None
-    proof_image_url: Optional[str] = None
+    status: Literal["Assigned", "Accepted", "In Progress", "Solved", "Rejected"]
+    update_message: Optional[str] = Field(None, max_length=2000)
+    proof_image_url: Optional[str] = Field(None, max_length=2048)
