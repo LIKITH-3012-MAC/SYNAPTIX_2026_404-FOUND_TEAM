@@ -44,11 +44,11 @@ def health_check():
         "success": True, 
         "service": "auth", 
         "resend_enabled": not is_placeholder(RESEND_API_KEY),
-        "from_email": RESEND_FROM_EMAIL
+        "email_configured": bool(RESEND_FROM_EMAIL)
     }
 
 @router.get("/email-config-check")
-def email_config_check():
+def email_config_check(current_user: dict = Depends(require_roles("admin"))):
     """GET /api/auth/email-config-check - Detailed Resend status."""
     return {
         "resend_api_key_set": not is_placeholder(RESEND_API_KEY),
@@ -426,6 +426,17 @@ def oauth_login(request: Request, payload: OAuthLogin, background_tasks: Backgro
         "role": user["role"],
         "department": user.get("department")
     }
+
+
+@router.post("/logout", response_model=MessageResponse)
+def logout(current_user: dict = Depends(get_current_user)):
+    """Revoke all active access tokens for this account."""
+    with get_db() as cursor:
+        cursor.execute(
+            "UPDATE users SET token_version = token_version + 1, updated_at = NOW() WHERE id = %s",
+            (current_user["sub"],)
+        )
+    return {"success": True, "message": "Session revoked successfully."}
 
 
 @router.get("/me", response_model=UserResponse)
