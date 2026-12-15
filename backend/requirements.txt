@@ -20,3 +20,4 @@ resend==0.8.0
 requests==2.31.0
 pywebpush==2.3.0
 py-vapid==1.9.4
+pytest==8.3.5
