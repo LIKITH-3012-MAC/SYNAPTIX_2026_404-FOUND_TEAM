@@ -128,6 +128,11 @@ def verify_chain_integrity(issue_id: str) -> dict:
         }
         expected = _compute_hash(prev_hash, payload)
         if expected != block["hash"]:
+            # Backward compatibility for legacy entries hashed at second precision.
+            legacy_payload = dict(payload)
+            legacy_payload["timestamp"] = normalized_ts.strftime("%Y-%m-%dT%H:%M:%S")
+            expected = _compute_hash(prev_hash, legacy_payload)
+        if expected != block["hash"]:
             return {"valid": False, "blocks": len(chain), "tampered_at": i}
         prev_hash = block["hash"]
 
