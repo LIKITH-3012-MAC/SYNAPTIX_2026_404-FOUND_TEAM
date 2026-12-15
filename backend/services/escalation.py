@@ -37,7 +37,7 @@ def award_credits(user_id: str, issue_id: str, action_type: str, points: int, de
             return False
 
     cursor.execute(
-        "UPDATE users SET points_cache = points_cache + %s WHERE id = %s",
+        "UPDATE users SET points_cache = COALESCE(points_cache, 0) + %s WHERE id = %s",
         (points, user_id)
     )
     if cursor.rowcount != 1:
