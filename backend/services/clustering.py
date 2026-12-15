@@ -84,7 +84,7 @@ def find_nearby_similar_issues(
     if cursor is not None:
         cursor.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-            (f"cluster:{category}:{round(latitude, 3)}:{round(longitude, 3)}",)
+            (f"cluster:{category}",)
         )
         cursor.execute(query, params)
         candidates = cursor.fetchall()
@@ -198,7 +198,7 @@ def _cluster_issue_impl(new_issue_id: str, matching_issue: dict, cursor):
             updated_at = NOW()
         WHERE id = %s
         """,
-        (new_issue_id, str(matching_issue["id"]))
+        (new_issue_id, str(representative_issue_id))
     )
 
     return cluster_id
@@ -209,6 +209,11 @@ def attempt_clustering(issue_id: str, title: str, category: str,
     """
     Full clustering pipeline: find match → merge → return cluster_id or None.
     """
+    if cursor is None:
+        # Keep the advisory lock, candidate lookup and cluster mutation in one transaction.
+        with get_db() as conn_cursor:
+            return attempt_clustering(issue_id, title, category, latitude, longitude, cursor=conn_cursor)
+
     match = find_nearby_similar_issues(issue_id, title, category, latitude, longitude, cursor=cursor)
     if match:
         cluster_id = cluster_issue(issue_id, match, cursor=cursor)
