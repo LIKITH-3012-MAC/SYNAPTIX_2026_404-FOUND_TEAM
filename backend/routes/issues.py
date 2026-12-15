@@ -142,8 +142,13 @@ async def upload_image(request: Request, file: UploadFile = File(...), current_u
         return {"url": f"{base_url}/api/images/{image_id}"}
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 
 # ── CREATE ────────────────────────────────────────────────────
