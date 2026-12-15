@@ -17,7 +17,7 @@ def _compute_hash(previous_hash: str, payload: dict) -> str:
 def _get_last_hash(cursor, issue_id: str) -> str:
     """Retrieve the hash of the most recent audit log for an issue."""
     cursor.execute(
-        "SELECT hash FROM audit_logs WHERE issue_id = %s ORDER BY timestamp DESC LIMIT 1",
+        "SELECT hash FROM audit_logs WHERE issue_id = %s ORDER BY timestamp DESC, id DESC LIMIT 1",
         (issue_id,)
     )
     row = cursor.fetchone()
@@ -38,6 +38,11 @@ def log_event(
     Each entry is chained to the previous via SHA-256 hash.
     """
     with get_db() as cursor:
+        # Serialize writes per issue so concurrent events cannot fork the chain.
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (str(issue_id),)
+        )
         previous_hash = _get_last_hash(cursor, issue_id)
 
         # Hash payload — must match exactly what verify_chain_integrity reconstructs.
@@ -49,7 +54,7 @@ def log_event(
             "actor_id":   str(actor_id) if actor_id else None,
             "old_value":  old_value,
             "new_value":  new_value,
-            "timestamp":  datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+            "timestamp":  datetime.now(timezone.utc).isoformat(timespec="microseconds")
         }
 
         computed_hash = _compute_hash(previous_hash, payload)
@@ -82,9 +87,9 @@ def get_audit_chain(issue_id: str) -> list:
             """
             SELECT al.*, u.username as actor_name
             FROM audit_logs al
-            LEFT JOIN users u ON al.actor_id::uuid = u.id
+            LEFT JOIN users u ON al.actor_id = u.id
             WHERE al.issue_id = %s
-            ORDER BY al.timestamp ASC
+            ORDER BY al.timestamp ASC, al.id ASC
             """,
             (issue_id,)
         )
@@ -105,10 +110,13 @@ def verify_chain_integrity(issue_id: str) -> dict:
         # Reconstruct the exact same payload that was hashed in log_event.
         # Use strftime to match the format used in log_event.
         ts = block["timestamp"]
-        if hasattr(ts, "strftime"):
-            ts_str = ts.strftime("%Y-%m-%dT%H:%M:%S")
+        if isinstance(ts, datetime):
+            normalized_ts = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
         else:
-            ts_str = str(ts)[:19].replace(" ", "T") # fallback for string timestamps
+            normalized_ts = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+            if normalized_ts.tzinfo is None:
+                normalized_ts = normalized_ts.replace(tzinfo=timezone.utc)
+        ts_str = normalized_ts.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
         payload = {
             "issue_id":   str(block["issue_id"]),
