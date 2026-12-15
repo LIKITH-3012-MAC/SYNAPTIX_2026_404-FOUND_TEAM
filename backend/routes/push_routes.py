@@ -23,11 +23,11 @@ router = APIRouter()
 # Pydantic Schemas
 # ----------------------------------------------------
 class PushKeysSchema(BaseModel):
-    p256dh: str
-    auth: str
+    p256dh: str = Field(..., min_length=20, max_length=200)
+    auth: str = Field(..., min_length=8, max_length=200)
 
 class SubscribePayload(BaseModel):
-    endpoint: str
+    endpoint: str = Field(..., min_length=20, max_length=2048)
     keys: PushKeysSchema
     user_role: Optional[str] = "citizen"
     device_type: Optional[str] = "unknown"
@@ -36,12 +36,12 @@ class UnsubscribePayload(BaseModel):
     endpoint: str
 
 class BroadcastPayload(BaseModel):
-    title: str = Field(..., example="Critical Alert: Road Maintenance Scheduled")
-    body: str = Field(..., example="Crews will be active in Ward 4 tomorrow morning.")
+    title: str = Field(..., min_length=1, max_length=120, example="Critical Alert: Road Maintenance Scheduled")
+    body: str = Field(..., min_length=1, max_length=2000, example="Crews will be active in Ward 4 tomorrow morning.")
     icon: Optional[str] = "/icons/icon-192x192.png"
     badge: Optional[str] = "/icons/badge-72x72.png"
     image: Optional[str] = None
-    url: Optional[str] = "/"
+    url: Optional[str] = Field("/", max_length=512)
     category: Optional[str] = "announcement"
     priority: Optional[str] = "normal"
     silent: Optional[bool] = False
@@ -72,18 +72,17 @@ def vapid_public_key():
 @router.post("/subscribe")
 def subscribe_device(
     payload: SubscribePayload,
-    current_user: Optional[Dict[str, Any]] = Depends(get_optional_current_user)
+    current_user: Dict[str, Any] = Depends(get_current_user)
 ):
-    """
-    Registers a WebPush browser endpoint and cryptographic keys (p256dh, auth).
-    Supports both authenticated citizens/admins and guest visitors.
-    """
+    """Register a WebPush endpoint owned by the authenticated account."""
     parsed = urlparse(payload.endpoint)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.hostname in ("localhost", "127.0.0.1", "::1"):
-        raise HTTPException(status_code=400, detail="A valid HTTPS push endpoint is required.")
-    user_id = current_user.get("sub") if current_user else None
+    allowed_hosts = ("fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com", "wns.windows.com")
+    hostname = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not hostname or not any(hostname == host or hostname.endswith("." + host) for host in allowed_hosts):
+        raise HTTPException(status_code=400, detail="Push endpoint host is not an approved browser push service.")
+    user_id = current_user["sub"]
     # Never trust a client-supplied role for notification targeting.
-    user_role = current_user.get("role", "citizen") if current_user else "citizen"
+    user_role = current_user.get("role", "citizen")
 
     try:
         with get_db() as cursor:
@@ -101,8 +100,7 @@ def subscribe_device(
                     device_type = EXCLUDED.device_type,
                     is_active = TRUE,
                     updated_at = NOW()
-                WHERE push_subscriptions.user_id IS NULL
-                   OR push_subscriptions.user_id = EXCLUDED.user_id;
+                WHERE push_subscriptions.user_id = EXCLUDED.user_id;
                 """,
                 (user_id, payload.endpoint, payload.keys.p256dh, payload.keys.auth, user_role, payload.device_type)
             )
@@ -253,6 +251,8 @@ def broadcast_push(
     Restricted to Admin, Authority, or NGO roles.
     """
     role = current_user.get("role", "").lower()
+    if payload.url and (not payload.url.startswith("/") or payload.url.startswith("//")):
+        raise HTTPException(status_code=400, detail="Broadcast links must be relative application paths.")
     if role not in ("admin", "authority"):
         raise HTTPException(status_code=403, detail="Unauthorized. Only administrators and authorities can broadcast push notifications.")
 
