@@ -121,7 +121,7 @@ async def export_issues_csv(
         query += " AND category = %s"
         params.append(category)
         
-    query += " ORDER BY created_at DESC"
+    query += " ORDER BY created_at DESC LIMIT 1000"
     
     with get_db() as cursor:
         cursor.execute(query, tuple(params))
@@ -132,9 +132,16 @@ async def export_issues_csv(
 
     df = pd.DataFrame(rows)
     
-    # Sanitize for export
-    if "reporter_id" in df.columns: df.drop(columns=["reporter_id"], inplace=True)
-    
+    # Sanitize for export and prevent spreadsheet formula injection.
+    if "reporter_id" in df.columns:
+        df.drop(columns=["reporter_id"], inplace=True)
+    for column in df.select_dtypes(include=["object"]).columns:
+        df[column] = df[column].map(
+            lambda value: ("'" + value) if isinstance(value, str)
+            and value.lstrip().startswith(("=", "+", "-", "@", "\t", "\r"))
+            else value
+        )
+
     output = io.StringIO()
     df.to_csv(output, index=False)
     
