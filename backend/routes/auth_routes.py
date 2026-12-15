@@ -546,7 +546,7 @@ def forgot_password(request: Request, payload: ForgotPasswordRequest, background
     # ── DB is now committed. Build email OUTSIDE the DB context. ──
     # Priority: Env FRONTEND_URL > Env APP_BASE_URL > Code Default
     FRONTEND_URL = os.getenv("FRONTEND_URL", os.getenv("APP_BASE_URL", APP_BASE_URL)).rstrip("/")
-    reset_link = f"{FRONTEND_URL}/reset-password.html?token={token}"
+    reset_link = f"{FRONTEND_URL}/reset-password.html#token={token}"
     user_name = user['full_name'] or user['username']
     
     # Never log reset URLs: they contain bearer credentials.
