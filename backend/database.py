@@ -608,6 +608,14 @@ def execute_schema():
         );
         """,
         """
+        CREATE TABLE IF NOT EXISTS issue_resolution_rewards (
+            issue_id UUID PRIMARY KEY REFERENCES issues(id) ON DELETE CASCADE,
+            user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            points INTEGER NOT NULL DEFAULT 50,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        """,
+        """
         INSERT INTO issue_upvotes (user_id, issue_id)
         SELECT DISTINCT user_id, issue_id
         FROM citizen_activity
