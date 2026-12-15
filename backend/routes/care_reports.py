@@ -167,6 +167,13 @@ def assign_ngo(report_id: str, payload: ReportAssignNGO, current_user: dict = De
             
             cursor.execute("INSERT INTO ngo_assignment_log (report_id, ngo_id, assigned_by_admin_id, assignment_reason) VALUES (%s, %s, %s, %s)",
                            (report_id, payload.ngo_id, current_user["sub"], payload.assignment_reason))
+            cursor.execute(
+                """INSERT INTO report_status_history
+                   (report_id, old_status, new_status, changed_by_user_id, changed_by_role, change_reason, note)
+                   VALUES (%s, %s, 'ngo_assigned', %s, %s, %s, %s)""",
+                (report_id, existing_report["status"], current_user["sub"], current_user["role"],
+                 payload.assignment_reason, "Assigned to NGO")
+            )
             return _serialize_report(rep)
     except HTTPException:
 
