@@ -5,6 +5,7 @@ and enterprise broadcast dispatching for administrators and authorities.
 """
 
 from typing import Optional, Dict, Any, List
+from urllib.parse import urlparse
 from fastapi import APIRouter, HTTPException, Depends, Request
 from pydantic import BaseModel, Field
 
@@ -77,8 +78,12 @@ def subscribe_device(
     Registers a WebPush browser endpoint and cryptographic keys (p256dh, auth).
     Supports both authenticated citizens/admins and guest visitors.
     """
-    user_id = current_user.get("id") if current_user else None
-    user_role = current_user.get("role", payload.user_role or "citizen") if current_user else (payload.user_role or "citizen")
+    parsed = urlparse(payload.endpoint)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.hostname in ("localhost", "127.0.0.1", "::1"):
+        raise HTTPException(status_code=400, detail="A valid HTTPS push endpoint is required.")
+    user_id = current_user.get("sub") if current_user else None
+    # Never trust a client-supplied role for notification targeting.
+    user_role = current_user.get("role", "citizen") if current_user else "citizen"
 
     try:
         with get_db() as cursor:
@@ -95,10 +100,14 @@ def subscribe_device(
                     user_role = EXCLUDED.user_role,
                     device_type = EXCLUDED.device_type,
                     is_active = TRUE,
-                    updated_at = NOW();
+                    updated_at = NOW()
+                WHERE push_subscriptions.user_id IS NULL
+                   OR push_subscriptions.user_id = EXCLUDED.user_id;
                 """,
                 (user_id, payload.endpoint, payload.keys.p256dh, payload.keys.auth, user_role, payload.device_type)
             )
+            if cursor.rowcount == 0:
+                raise HTTPException(status_code=409, detail="Push endpoint is already registered to another account.")
         return {
             "success": True,
             "message": "Push subscription registered successfully",
@@ -112,14 +121,16 @@ def subscribe_device(
 # 3. Unsubscribe Endpoint
 # ----------------------------------------------------
 @router.post("/unsubscribe")
-def unsubscribe_device(payload: UnsubscribePayload):
-    """Deactivates a WebPush subscription."""
+def unsubscribe_device(payload: UnsubscribePayload, current_user: Dict[str, Any] = Depends(get_current_user)):
+    """Deactivates only a subscription owned by the authenticated user."""
     try:
         with get_db() as cursor:
             cursor.execute(
-                "UPDATE push_subscriptions SET is_active = FALSE, updated_at = NOW() WHERE endpoint = %s;",
-                (payload.endpoint,)
+                "UPDATE push_subscriptions SET is_active = FALSE, updated_at = NOW() WHERE endpoint = %s AND user_id = %s;",
+                (payload.endpoint, current_user["sub"])
             )
+            if cursor.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Owned active subscription not found.")
         return {
             "success": True,
             "message": "Push subscription deactivated successfully"
@@ -132,26 +143,19 @@ def unsubscribe_device(payload: UnsubscribePayload):
 # 4. Status Check Endpoint
 # ----------------------------------------------------
 @router.get("/status")
-def push_status(current_user: Optional[Dict[str, Any]] = Depends(get_optional_current_user)):
+def push_status(current_user: Dict[str, Any] = Depends(get_current_user)):
     """Returns system subscription statistics."""
     try:
         with get_db() as cursor:
-            cursor.execute("SELECT COUNT(*) as total_active FROM push_subscriptions WHERE is_active = TRUE;")
-            row = cursor.fetchone()
-            total_active = row["total_active"] if row else 0
-
-            user_active = 0
-            if current_user:
-                cursor.execute(
-                    "SELECT COUNT(*) as u_count FROM push_subscriptions WHERE user_id = %s AND is_active = TRUE;",
-                    (current_user["id"],)
-                )
-                u_row = cursor.fetchone()
-                user_active = u_row["u_count"] if u_row else 0
+            cursor.execute(
+                "SELECT COUNT(*) as u_count FROM push_subscriptions WHERE user_id = %s AND is_active = TRUE;",
+                (current_user["sub"],)
+            )
+            u_row = cursor.fetchone()
+            user_active = u_row["u_count"] if u_row else 0
 
         return {
             "success": True,
-            "total_active_subscriptions": total_active,
             "user_active_subscriptions": user_active,
             "vapid_ready": True
         }
@@ -165,9 +169,9 @@ def push_status(current_user: Optional[Dict[str, Any]] = Depends(get_optional_cu
 @router.post("/send-test")
 def send_test_push(
     payload: TestPushPayload,
-    current_user: Optional[Dict[str, Any]] = Depends(get_optional_current_user)
+    current_user: Dict[str, Any] = Depends(get_current_user)
 ):
-    """Sends a real OS-native test notification to caller's registered device endpoint."""
+    """Sends a test notification only to the authenticated user's own endpoint."""
     endpoint = payload.endpoint
     sub_data = None
 
@@ -175,17 +179,13 @@ def send_test_push(
         with get_db() as cursor:
             if endpoint:
                 cursor.execute(
-                    "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE endpoint = %s AND is_active = TRUE LIMIT 1;",
-                    (endpoint,)
-                )
-            elif current_user:
-                cursor.execute(
-                    "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = %s AND is_active = TRUE ORDER BY updated_at DESC LIMIT 1;",
-                    (current_user["id"],)
+                    "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE endpoint = %s AND user_id = %s AND is_active = TRUE LIMIT 1;",
+                    (endpoint, current_user["sub"])
                 )
             else:
                 cursor.execute(
-                    "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE is_active = TRUE ORDER BY updated_at DESC LIMIT 1;"
+                    "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = %s AND is_active = TRUE ORDER BY updated_at DESC LIMIT 1;",
+                    (current_user["sub"],)
                 )
             sub_data = cursor.fetchone()
     except Exception as e:
@@ -233,7 +233,7 @@ def broadcast_push(
     Restricted to Admin, Authority, or NGO roles.
     """
     role = current_user.get("role", "").lower()
-    if role not in ("admin", "authority", "ngo", "superadmin"):
+    if role not in ("admin", "authority"):
         raise HTTPException(status_code=403, detail="Unauthorized. Only administrators and authorities can broadcast push notifications.")
 
     res = broadcast_push_notification(
@@ -249,7 +249,7 @@ def broadcast_push(
         actions=payload.actions,
         target_type=payload.target_type or "all",
         target_filter=payload.target_filter,
-        sender_user_id=current_user.get("id")
+        sender_user_id=current_user.get("sub")
     )
 
     return res
