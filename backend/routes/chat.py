@@ -5,12 +5,13 @@ Chatbot Router
 
 import uuid
 from datetime import datetime, timezone
-from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
-from pydantic import BaseModel
-from typing import List, Optional
+from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks, Request
+from pydantic import BaseModel, Field
+from typing import List, Optional, Literal
 
 from database import get_db
-from auth import get_current_user
+from auth import get_current_user, get_optional_current_user
+from core.security import limiter
 from services.ai_service import stream_groq_chat
 from services.workflow_engine import WorkflowEngine
 from services.email_service import send_issue_creation_email
@@ -22,12 +23,13 @@ router = APIRouter()
 # Pydantic Schemas
 # -----------------------------
 class ChatMessage(BaseModel):
-    role: str
-    content: str
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=3000)
 
 class ChatRequest(BaseModel):
-    messages: List[ChatMessage]
-    user_role: str = "citizen"
+    messages: List[ChatMessage] = Field(..., min_length=1, max_length=12)
+    # Retained for legacy payload compatibility; never used for authorization.
+    user_role: Optional[str] = None
 
 class ChatResponse(BaseModel):
     text: str
@@ -41,18 +43,23 @@ class ChatResponse(BaseModel):
 # -----------------------------
 
 @router.post("/chat", response_model=ChatResponse)
-async def process_chat(payload: ChatRequest):
-    """
-    Standard AI Copilot conversation endpoint.
-    Not strictly authenticated (so guests can ask questions), but accepts user role context.
-    """
+@limiter.limit("20/minute")
+async def process_chat(
+    request: Request,
+    payload: ChatRequest,
+    current_user: Optional[dict] = Depends(get_optional_current_user),
+):
+    """AI chat with bounded input, rate limiting and server-derived role context."""
+    if not payload.messages or payload.messages[0].role != "user":
+        raise HTTPException(status_code=422, detail="Conversation must start with a user message.")
+    messages_dict = [{"role": msg.role, "content": msg.content} for msg in payload.messages]
+    role = current_user.get("role", "citizen") if current_user else "citizen"
     try:
-        # Convert Pydantic list to dict list for Groq
-        messages_dict = [{"role": msg.role, "content": msg.content} for msg in payload.messages]
-        reply_data = await stream_groq_chat(messages_dict, payload.user_role)
-        return reply_data
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        return await stream_groq_chat(messages_dict, role)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=502, detail="AI service is temporarily unavailable.")
 
 
 @router.post("/chat/complaint-intake", status_code=201, response_model=DataResponse[IssueResponse])
