@@ -371,20 +371,25 @@ def oauth_login(request: Request, payload: OAuthLogin, background_tasks: Backgro
     is_new_user = False
     with get_db() as cursor:
         cursor.execute(
-            "SELECT id, email, role, username, department, is_suspended, is_active, token_version FROM users WHERE auth_provider_id = %s",
+            "SELECT id, email, role, username, department, is_suspended, is_active, auth_provider, token_version FROM users WHERE auth_provider_id = %s",
             (provider_id,)
         )
         user = cursor.fetchone()
 
+        if user and user.get("auth_provider") not in ("database", "auth0"):
+            raise HTTPException(status_code=409, detail="This account is linked to another sign-in provider.")
+
         if not user:
             cursor.execute(
-                "SELECT id, email, role, username, department, is_suspended, is_active, auth_provider, token_version FROM users WHERE lower(email) = %s",
+                "SELECT id, email, role, username, department, is_suspended, is_active, auth_provider, auth_provider_id, token_version FROM users WHERE lower(email) = %s",
                 (email,)
             )
             user = cursor.fetchone()
             if user:
                 if user.get("auth_provider") not in ("database", "auth0"):
                     raise HTTPException(status_code=409, detail="This account is linked to another sign-in provider.")
+                if user.get("auth_provider_id") and user.get("auth_provider_id") != provider_id:
+                    raise HTTPException(status_code=409, detail="This account is linked to a different OAuth identity.")
                 cursor.execute(
                     "UPDATE users SET auth_provider_id = %s, profile_picture = COALESCE(%s, profile_picture) WHERE id = %s",
                     (provider_id, picture, user["id"])
