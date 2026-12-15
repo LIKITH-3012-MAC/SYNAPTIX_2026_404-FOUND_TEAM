@@ -168,7 +168,7 @@ async def export_issues_pdf(
         query += " AND category = %s"
         params.append(category)
         
-    query += " ORDER BY created_at DESC"
+    query += " ORDER BY created_at DESC LIMIT 1000"
     
     with get_db() as cursor:
         # Get User details for the PDF header
