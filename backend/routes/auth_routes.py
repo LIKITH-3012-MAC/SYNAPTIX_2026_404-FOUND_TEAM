@@ -63,7 +63,7 @@ def test_email_delivery(body: dict, current_user: dict = Depends(require_roles("
     if not email:
         return {"success": False, "message": "Email is required."}
 
-    print(f"[EMAIL-TRACE] Manual test-email for: {email}")
+    print("[EMAIL-TRACE] Admin-triggered test email requested.")
     success = send_email(email, "RESOLVIT Production Test", "<h1>Test Success</h1><p>Resend is working.</p>")
     return {"success": success, "message": "Check Render logs for [EMAIL-FAILURE] if success=false."}
 
@@ -79,13 +79,13 @@ def send_signup_otp(request: Request, body: SendOTPRequest, background_tasks: Ba
     4. Send Branded Email
     """
     email = body.email.strip().lower()
-    print(f"[EMAIL-TRACE] send-signup-otp called for: {email}")
+    print("[EMAIL-TRACE] Signup OTP requested.")
     
     with get_db() as cursor:
         # Check collision first
         cursor.execute("SELECT id FROM users WHERE email = %s", (email,))
         if cursor.fetchone():
-            print(f"[EMAIL-TRACE] Collision: Email {email} already exists.")
+            print("[EMAIL-TRACE] Signup email collision.")
             raise HTTPException(status_code=400, detail="An account with this email already exists.")
 
         # Invalidate old active OTPs for this email
@@ -468,7 +468,8 @@ class ResetPasswordRequest(BaseModel):
 
 
 @router.post("/forgot-password", response_model=MessageResponse)
-def forgot_password(payload: ForgotPasswordRequest, background_tasks: BackgroundTasks):
+@limiter.limit("5/hour")
+def forgot_password(request: Request, payload: ForgotPasswordRequest, background_tasks: BackgroundTasks):
     """
     POST /api/auth/forgot-password
     1. Check user exists
@@ -622,7 +623,7 @@ def forgot_password(payload: ForgotPasswordRequest, background_tasks: Background
 </html>"""
 
     # Dispatch via Background Task
-    print(f"[AUTH-TRACE] RESEND_CALLED (scheduling for {email})")
+    print("[AUTH-TRACE] Password reset email scheduled.")
     background_tasks.add_task(dispatch_email_task, email, "Reset your RESOLVIT password 🔐", html, template_name="forgot_password")
     print(f"[AUTH-TRACE] Task scheduled successfully")
     
@@ -633,7 +634,8 @@ def forgot_password(payload: ForgotPasswordRequest, background_tasks: Background
 
 
 @router.get("/verify-reset-token", response_model=MessageResponse)
-def verify_reset_token(token: str = Query(...)):
+@limiter.limit("10/minute")
+def verify_reset_token(request: Request, token: str = Query(...)):
     """
     GET /api/auth/verify-reset-token
     Validates the password reset token before showing the UI.
@@ -659,7 +661,8 @@ def verify_reset_token(token: str = Query(...)):
 
 
 @router.post("/reset-password", response_model=MessageResponse)
-def reset_password(payload: ResetPasswordRequest):
+@limiter.limit("5/minute")
+def reset_password(request: Request, payload: ResetPasswordRequest):
     """
     POST /api/auth/reset-password
     1. Verify token
@@ -671,18 +674,20 @@ def reset_password(payload: ResetPasswordRequest):
     
     with get_db() as cursor:
         cursor.execute(
-            "SELECT id, user_id, expires_at, used_at FROM password_reset_tokens WHERE token_hash = %s AND invalidated_at IS NULL",
+            "SELECT id, user_id, expires_at, used_at FROM password_reset_tokens WHERE token_hash = %s AND invalidated_at IS NULL FOR UPDATE",
             (token_hash,)
         )
         token_row = cursor.fetchone()
 
         if not token_row or token_row["used_at"] or token_row["expires_at"] < datetime.now(timezone.utc):
             raise HTTPException(status_code=400, detail="Invalid or expired reset token.")
+        if len(payload.password.encode("utf-8")) > 72 or len(payload.password) < 8:
+            raise HTTPException(status_code=422, detail="Password must be 8–72 UTF-8 bytes.")
 
         # Update password
         new_pwd_hash = hash_password(payload.password)
         cursor.execute(
-            "UPDATE users SET password_hash = %s, updated_at = NOW() WHERE id = %s",
+            "UPDATE users SET password_hash = %s, token_version = token_version + 1, updated_at = NOW() WHERE id = %s",
             (new_pwd_hash, token_row["user_id"])
         )
 
