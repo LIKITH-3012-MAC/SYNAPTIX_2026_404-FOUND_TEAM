@@ -333,8 +333,12 @@ Project: Resolvit AI
 
     <script src="js/api.js"></script>
     <script>
-        const urlParams = new URLSearchParams(window.location.search);
-        const token = urlParams.get('token');
+        const hashParams = new URLSearchParams(window.location.hash.slice(1));
+        const queryParams = new URLSearchParams(window.location.search); // Legacy links only.
+        const token = hashParams.get('token') || queryParams.get('token');
+        if (token && window.history && window.history.replaceState) {
+            window.history.replaceState(null, '', window.location.pathname);
+        }
         
         const initialLoading = document.getElementById('initial-loading');
         const invalidState = document.getElementById('invalid-state');
