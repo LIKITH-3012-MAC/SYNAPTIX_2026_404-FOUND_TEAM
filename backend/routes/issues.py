@@ -605,13 +605,20 @@ class AssignPayload(BaseModel):
     note: Optional[str] = None
 
 @router.post("/{issue_id}/assign", response_model=MessageResponse)
-def assign_issue(issue_id: str, payload: AssignPayload, background_tasks: BackgroundTasks, current_user: dict = Depends(require_roles("admin", "authority"))):
-    """Assign issue to a specific authority."""
+def assign_issue(issue_id: str, payload: AssignPayload, background_tasks: BackgroundTasks, current_user: dict = Depends(require_roles("admin"))):
+    """Only administrators can assign issues to an active authority."""
     with get_db() as cursor:
-        cursor.execute("SELECT status, assigned_authority_id, reporter_id FROM issues WHERE id = %s", (issue_id,))
+        cursor.execute("SELECT status, assigned_authority_id, reporter_id FROM issues WHERE id = %s FOR UPDATE", (issue_id,))
         existing = cursor.fetchone()
-        if not existing: raise HTTPException(status_code=404, detail="Issue not found")
-        
+        if not existing:
+            raise HTTPException(status_code=404, detail="Issue not found")
+        cursor.execute(
+            "SELECT id FROM users WHERE id = %s AND role = 'authority' AND is_active = TRUE AND COALESCE(is_suspended, FALSE) = FALSE",
+            (payload.authority_id,)
+        )
+        if not cursor.fetchone():
+            raise HTTPException(status_code=400, detail="Select an active authority account.")
+
         cursor.execute(
             "UPDATE issues SET assigned_authority_id = %s, status = 'assigned', updated_at = NOW() WHERE id = %s",
             (payload.authority_id, issue_id)
@@ -669,8 +676,8 @@ def assign_issue(issue_id: str, payload: AssignPayload, background_tasks: Backgr
                     admin_note=payload.note,
                     updated_by_name=admin_name
                 )
-    except Exception as e:
-        print(f"[EMAIL ERR] {e}")
+    except Exception:
+        print("[EMAIL] Issue update notification could not be scheduled.")
 
     return {
         "success": True,
@@ -681,9 +688,14 @@ def assign_issue(issue_id: str, payload: AssignPayload, background_tasks: Backgr
 def escalate_issue(issue_id: str, background_tasks: BackgroundTasks, note: Optional[str] = Query(None), current_user: dict = Depends(require_roles("admin", "authority"))):
     """Escalate an issue."""
     with get_db() as cursor:
-        cursor.execute("SELECT status, escalation_level, reporter_id FROM issues WHERE id = %s", (issue_id,))
+        cursor.execute("SELECT status, escalation_level, reporter_id, assigned_authority_id FROM issues WHERE id = %s FOR UPDATE", (issue_id,))
         existing = cursor.fetchone()
-        if not existing: raise HTTPException(status_code=404, detail="Issue not found")
+        if not existing:
+            raise HTTPException(status_code=404, detail="Issue not found")
+        if current_user["role"] == "authority" and str(existing["assigned_authority_id"]) != current_user["sub"]:
+            raise HTTPException(status_code=403, detail="You can only escalate issues assigned to you.")
+        if existing["status"] in ("resolved", "archived") or (existing["escalation_level"] or 0) >= 3:
+            raise HTTPException(status_code=409, detail="Issue cannot be escalated further.")
         new_level = (existing["escalation_level"] or 0) + 1
         cursor.execute(
             "UPDATE issues SET status = 'escalated', escalation_level = %s, updated_at = NOW() WHERE id = %s",
@@ -754,12 +766,20 @@ def escalate_issue(issue_id: str, background_tasks: BackgroundTasks, note: Optio
 def resolve_issue(issue_id: str, background_tasks: BackgroundTasks, note: Optional[str] = Query(None), current_user: dict = Depends(require_roles("admin", "authority"))):
     """Resolve an issue."""
     with get_db() as cursor:
-        cursor.execute("SELECT status, reporter_id FROM issues WHERE id = %s", (issue_id,))
+        cursor.execute("SELECT status, reporter_id, assigned_authority_id FROM issues WHERE id = %s FOR UPDATE", (issue_id,))
         existing = cursor.fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Issue not found.")
+        if current_user["role"] == "authority" and str(existing["assigned_authority_id"]) != current_user["sub"]:
+            raise HTTPException(status_code=403, detail="You can only resolve issues assigned to you.")
+        if existing["status"] in ("resolved", "archived"):
+            raise HTTPException(status_code=409, detail="Issue is already closed.")
         cursor.execute(
-            "UPDATE issues SET status = 'resolved', resolution_note = %s, resolved_at = NOW(), updated_at = NOW() WHERE id = %s",
+            "UPDATE issues SET status = 'resolved', resolution_note = %s, resolved_at = NOW(), updated_at = NOW() WHERE id = %s AND status NOT IN ('resolved', 'archived') RETURNING id",
             (note, issue_id)
         )
+        if not cursor.fetchone():
+            raise HTTPException(status_code=409, detail="Issue was resolved by another request.")
         _add_issue_history(
             cursor, issue_id, "resolved", current_user["sub"], current_user["role"],
             note=note
