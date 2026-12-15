@@ -165,13 +165,15 @@
       if (subscription) {
         const subJson = subscription.toJSON();
         
-        // Notify backend
-        fetch(backendUrl('/api/push/unsubscribe'), {
-          method: 'POST',
-          headers: authHeaders(),
-          body: JSON.stringify({ endpoint: subJson.endpoint })
-        }).catch(e => console.warn('[PUSH-CLIENT] Backend unsubscribe warn:', e));
-
+        // Notify backend when a valid local session is available.
+        const token = localStorage.getItem('resolvit_token');
+        if (token) {
+          fetch(backendUrl('/api/push/unsubscribe'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ endpoint: subJson.endpoint })
+          }).catch(e => console.warn('[PUSH-CLIENT] Backend unsubscribe warn:', e));
+        }
         await subscription.unsubscribe();
       }
 
