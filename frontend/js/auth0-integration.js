@@ -290,6 +290,21 @@ const Auth0Integration = {
 
 
   async logout() {
+    const token = localStorage.getItem("resolvit_token");
+    const backendBase =
+      typeof BASE_URL !== "undefined"
+        ? BASE_URL
+        : (window.BASE_URL || "https://synaptix-2026-404-found-team-9svx.onrender.com");
+    if (token) {
+      try {
+        await fetch(`${backendBase}/api/auth/logout`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` }
+        });
+      } catch (err) {
+        console.warn("[Auth0] Server-side session revocation was unavailable.", err);
+      }
+    }
     localStorage.removeItem("resolvit_token");
     localStorage.removeItem("resolvit_user");
 
