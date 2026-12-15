@@ -8,13 +8,14 @@ Clusters nearby issues that report the same problem:
 4. Update impact_scale and recalculate priority
 """
 import math
+import re
 from typing import Optional
 from database import get_db
 
 
 # ── Configuration ─────────────────────────────────────────────
 CLUSTER_RADIUS_METERS    = 100   # meters
-SIMILARITY_THRESHOLD     = 0.25  # Jaccard similarity threshold
+SIMILARITY_THRESHOLD     = 0.45  # Jaccard similarity threshold
 
 
 def _haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -27,10 +28,19 @@ def _haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> f
     return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
+_STOP_WORDS = {
+    "the", "a", "an", "is", "are", "was", "were", "to", "of", "in",
+    "on", "at", "for", "and", "or", "with", "near", "from", "by",
+    "this", "that", "there", "here", "issue", "problem"
+}
+
+
 def _jaccard_similarity(text1: str, text2: str) -> float:
-    """Compute Jaccard similarity between two strings (word bag-of-words)."""
-    s1 = set(text1.lower().split())
-    s2 = set(text2.lower().split())
+    """Compare normalized meaningful title tokens rather than raw whitespace."""
+    def tokens(value: str) -> set:
+        words = re.findall(r"[a-z0-9]+", (value or "").lower())
+        return {word for word in words if len(word) > 2 and word not in _STOP_WORDS}
+    s1, s2 = tokens(text1), tokens(text2)
     if not s1 or not s2:
         return 0.0
     return len(s1 & s2) / len(s1 | s2)
@@ -51,23 +61,31 @@ def find_nearby_similar_issues(
     if latitude is None or longitude is None:
         return None
 
-    bbox_delta = 0.001
+    lat_delta = CLUSTER_RADIUS_METERS / 111_320
+    cos_lat = max(abs(math.cos(math.radians(latitude))), 0.01)
+    lon_delta = CLUSTER_RADIUS_METERS / (111_320 * cos_lat)
     query = """
         SELECT id, title, cluster_id, impact_scale, priority_score, latitude, longitude
         FROM issues
         WHERE id != %s
           AND category = %s
-          AND status != 'resolved'
-          AND latitude  BETWEEN %s AND %s
+          AND status NOT IN ('resolved', 'archived')
+          AND COALESCE(is_archived, FALSE) = FALSE
+          AND COALESCE(visibility, 'public') = 'public'
+          AND latitude BETWEEN %s AND %s
           AND longitude BETWEEN %s AND %s
     """
     params = (
         issue_id, category,
-        latitude  - bbox_delta, latitude  + bbox_delta,
-        longitude - bbox_delta, longitude + bbox_delta
+        latitude - lat_delta, latitude + lat_delta,
+        longitude - lon_delta, longitude + lon_delta
     )
 
     if cursor is not None:
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (f"cluster:{category}:{round(latitude, 3)}:{round(longitude, 3)}",)
+        )
         cursor.execute(query, params)
         candidates = cursor.fetchall()
     else:
@@ -114,19 +132,26 @@ def _cluster_issue_impl(new_issue_id: str, matching_issue: dict, cursor):
     existing_cluster_id = matching_issue.get("cluster_id")
 
     if existing_cluster_id:
-        # Add to existing cluster
+        # Lock the cluster row and update its aggregate values atomically.
         cursor.execute(
             """
             UPDATE issue_clusters
-            SET total_count = total_count + 1,
-                total_impact = total_impact + (
+            SET total_impact = total_impact + (
                     SELECT impact_scale FROM issues WHERE id = %s
                 ),
+                centroid_lat = (centroid_lat * total_count + (SELECT latitude FROM issues WHERE id = %s)) / (total_count + 1),
+                centroid_lon = (centroid_lon * total_count + (SELECT longitude FROM issues WHERE id = %s)) / (total_count + 1),
+                total_count = total_count + 1,
                 updated_at = NOW()
             WHERE id = %s
+            RETURNING representative_issue_id
             """,
-            (new_issue_id, existing_cluster_id)
+            (new_issue_id, new_issue_id, new_issue_id, existing_cluster_id)
         )
+        cluster_row = cursor.fetchone()
+        if not cluster_row:
+            raise ValueError("Cluster no longer exists.")
+        representative_issue_id = cluster_row["representative_issue_id"]
         cluster_id = existing_cluster_id
     else:
         # Create new cluster
@@ -149,7 +174,9 @@ def _cluster_issue_impl(new_issue_id: str, matching_issue: dict, cursor):
                 CLUSTER_RADIUS_METERS
             )
         )
-        cluster_id = str(cursor.fetchone()["id"])
+        cluster_row = cursor.fetchone()
+        cluster_id = str(cluster_row["id"])
+        representative_issue_id = matching_issue["id"]
 
         # Tag the original issue as clustered
         cursor.execute(
