@@ -625,7 +625,7 @@ def execute_schema():
         """,
         """
         INSERT INTO issue_resolution_rewards (issue_id, user_id, points)
-        SELECT DISTINCT ON (issue_id) issue_id, user_id, GREATEST(credits_delta, 0)
+        SELECT DISTINCT ON (issue_id) issue_id, user_id, COALESCE(GREATEST(credits_delta, 0), 50)
         FROM citizen_activity
         WHERE action = 'issue_resolved' AND issue_id IS NOT NULL
         ORDER BY issue_id, created_at ASC
