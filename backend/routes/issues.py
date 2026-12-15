@@ -381,6 +381,13 @@ def update_issue(
                 raise HTTPException(status_code=403, detail="Authorities may only update status and resolution details.")
             if existing["status"] in ("resolved", "archived"):
                 raise HTTPException(status_code=409, detail="Closed issues cannot be changed by authorities.")
+        if payload.assigned_authority_id is not None:
+            cursor.execute(
+                "SELECT 1 FROM users WHERE id = %s AND role = 'authority' AND is_active = TRUE AND COALESCE(is_suspended, FALSE) = FALSE",
+                (payload.assigned_authority_id,)
+            )
+            if not cursor.fetchone():
+                raise HTTPException(status_code=400, detail="Select an active authority account.")
 
         # 2. Detect resolution transition
         is_resolving = (
