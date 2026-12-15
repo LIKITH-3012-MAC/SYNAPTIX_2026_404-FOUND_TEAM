@@ -4,7 +4,7 @@ Handles VAPID key retrieval, client subscriptions, test pushes,
 and enterprise broadcast dispatching for administrators and authorities.
 """
 
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Literal
 from urllib.parse import urlparse
 from fastapi import APIRouter, HTTPException, Depends, Request
 from pydantic import BaseModel, Field
@@ -46,8 +46,8 @@ class BroadcastPayload(BaseModel):
     priority: Optional[str] = "normal"
     silent: Optional[bool] = False
     actions: Optional[List[Dict[str, str]]] = None
-    target_type: Optional[str] = "all"  # 'all', 'role', 'user'
-    target_filter: Optional[str] = None  # e.g., 'citizen', 'authority', 'admin', 'ngo'
+    target_type: Literal["all", "role", "user"] = "all"
+    target_filter: Optional[str] = Field(None, max_length=2048)  # e.g., 'citizen', 'authority', 'admin', 'ngo'
 
 class TestPushPayload(BaseModel):
     endpoint: Optional[str] = None
@@ -256,7 +256,9 @@ def broadcast_push(
     role = current_user.get("role", "").lower()
     if payload.url and (not payload.url.startswith("/") or payload.url.startswith("//")):
         raise HTTPException(status_code=400, detail="Broadcast links must be relative application paths.")
-    if role not in ("admin", "authority"):
+    if payload.target_type in ("role", "user") and not payload.target_filter:
+        raise HTTPException(status_code=422, detail="A target filter is required for role or user broadcasts.")
+    if role != "admin":
         raise HTTPException(status_code=403, detail="Unauthorized. Only administrators and authorities can broadcast push notifications.")
 
     res = broadcast_push_notification(
