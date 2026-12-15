@@ -41,7 +41,7 @@ This is a source-code hardening pass. It is not a live penetration test, product
 ### Database, workflows and algorithms
 - Database DSNs are no longer printed.
 - Schema startup is fail-fast and DDL statements are tracked in a migration ledger using content hashes. This is a transitional migration mechanism, not a substitute for a full Alembic revision history.
-- Added a database pool shutdown hook.
+- Added a database pool shutdown hook and a database-backed readiness endpoint used by Render health checks.
 - Added tables for audit-chain events, unique issue upvotes, and one-time resolution rewards, including backfill from existing activity rows.
 - Hash-chain writes are serialized per issue, timestamp precision is preserved, and issue mutations can write their audit event in the same transaction.
 - SLA scheduler jobs use PostgreSQL advisory locks; escalation stops at level 3.
@@ -62,7 +62,7 @@ A GitHub Actions workflow was added to:
 2. Compile all Python files under `backend/`.
 3. Run the new unit regression tests under `backend/tests/`.
 
-The unit tests cover token typing/version claims, signup-token separation, bcrypt validation, missing Auth0 configuration fail-closed behavior, and priority scoring. They do not connect to PostgreSQL or external services.
+The workflow applies the schema and tracked migrations against PostgreSQL 16, imports the FastAPI application to validate route registration, compiles Python, checks the modified frontend JavaScript, and runs unit tests. The unit tests cover token typing/version claims, signup-token separation, bcrypt validation, missing Auth0 configuration fail-closed behavior, and priority scoring. The suite does not perform live Auth0/Groq/Resend/WebPush calls or full workflow integration tests.
 
 ## Required production configuration before deployment
 
