@@ -584,6 +584,22 @@ def execute_schema():
             created_at TIMESTAMPTZ DEFAULT NOW()
         );
         """,
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0;",
+        """
+        CREATE TABLE IF NOT EXISTS issue_upvotes (
+            user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            issue_id UUID NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (user_id, issue_id)
+        );
+        """,
+        """
+        INSERT INTO issue_upvotes (user_id, issue_id)
+        SELECT DISTINCT user_id, issue_id
+        FROM citizen_activity
+        WHERE action = 'upvote' AND issue_id IS NOT NULL
+        ON CONFLICT (user_id, issue_id) DO NOTHING;
+        """,
     ]
 
     for sql in migrations:
