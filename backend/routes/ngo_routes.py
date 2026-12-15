@@ -44,8 +44,13 @@ def admin_list_ngos(current_user: dict = Depends(require_roles("admin"))):
                 ORDER BY n.created_at DESC;
             """)
             return [_serialize_ngo(r) for r in cursor.fetchall()]
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 
 @router.get("/ngos", response_model=List[NGOResponse])
@@ -60,8 +65,13 @@ def public_list_ngos():
                 ORDER BY n.name ASC;
             """)
             return [_serialize_ngo(r) for r in cursor.fetchall()]
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 @router.post("/admin/ngos", response_model=NGOResponse)
 def create_ngo(payload: NGOCreate, current_user: dict = Depends(require_roles("admin"))):
@@ -105,8 +115,13 @@ def update_ngo(ngo_id: str, payload: NGOUpdate, current_user: dict = Depends(req
             if not updated:
                 raise HTTPException(status_code=404, detail="NGO not found")
             return _serialize_ngo(updated)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
 
 @router.post("/admin/ngo-officers", response_model=NGOOperatorResponse)
 def create_ngo_officer(
@@ -224,5 +239,10 @@ def admin_list_officers(current_user: dict = Depends(require_roles("admin"))):
             """
             cursor.execute(query)
             return [_serialize_operator(r) for r in cursor.fetchall()]
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+
+        raise
+
+    except Exception:
+
+        raise HTTPException(status_code=500, detail="Internal server error.")
