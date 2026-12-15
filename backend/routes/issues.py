@@ -137,7 +137,7 @@ async def upload_image(request: Request, file: UploadFile = File(...), current_u
                 (image_id, data, content_type, original_name, len(data))
             )
         
-        base_url = str(request.base_url).rstrip("/")
+        base_url = (os.getenv("PUBLIC_API_URL") or os.getenv("RENDER_EXTERNAL_URL") or str(request.base_url)).rstrip("/")
         if "render.com" in base_url or "vercel.app" in base_url:
             base_url = base_url.replace("http://", "https://")
             
