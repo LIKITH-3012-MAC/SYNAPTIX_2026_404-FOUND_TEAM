@@ -124,8 +124,10 @@ async def lifespan(app: FastAPI):
     yield
     
     # --- SHUTDOWN ---
-    scheduler.shutdown()
-    print("[Scheduler] Shutdown complete")
+    scheduler.shutdown(wait=True)
+    from database import close_connection_pool
+    close_connection_pool()
+    print("[Scheduler] Shutdown complete; database pool closed.")
 
 # -----------------------------
 # FastAPI App
