@@ -59,7 +59,10 @@ class TestPushPayload(BaseModel):
 @router.get("/vapid-public-key")
 def vapid_public_key():
     """Returns the VAPID public key string for WebPush subscription registration."""
-    key = get_vapid_public_key()
+    try:
+        key = get_vapid_public_key()
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="Push notifications are not configured.")
     return {
         "success": True,
         "public_key": key
