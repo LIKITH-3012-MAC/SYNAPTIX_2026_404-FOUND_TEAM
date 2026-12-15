@@ -11,9 +11,11 @@ from fastapi import HTTPException, status, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 # ── Config ───────────────────────────────────────────────────
-SECRET_KEY   = os.getenv("SECRET_KEY", "resolvit-super-secret-key-change-in-production-2024")
+SECRET_KEY = os.getenv("SECRET_KEY")
+if not SECRET_KEY or len(SECRET_KEY) < 32:
+    raise RuntimeError("SECRET_KEY must be configured with at least 32 characters.")
 ALGORITHM    = "HS256"
-ACCESS_TOKEN_EXPIRE_HOURS = int(os.getenv("ACCESS_TOKEN_EXPIRE_HOURS", "24"))
+ACCESS_TOKEN_EXPIRE_HOURS = max(1, int(os.getenv("ACCESS_TOKEN_EXPIRE_HOURS", "1")))
 PASSWORD_RESET_TOKEN_EXPIRE_MINUTES = int(os.getenv("PASSWORD_RESET_TOKEN_EXPIRE_MINUTES", "30"))
 OTP_EXPIRE_MINUTES = int(os.getenv("OTP_EXPIRE_MINUTES", "5"))
 SIGNUP_TOKEN_EXPIRE_MINUTES = 15
@@ -57,6 +59,7 @@ def create_access_token(user_id: str, role: str, email: str, department: Optiona
     """Create a signed JWT access token."""
     payload = {
         "sub": user_id,
+        "type": "access",
         "role": role,
         "email": email,
         "department": department,
@@ -96,8 +99,25 @@ def decode_token(token: str) -> dict:
 bearer_optional_scheme = HTTPBearer(auto_error=False)
 
 def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)) -> dict:
-    """FastAPI dependency: extract and return the current user from JWT."""
-    return decode_token(credentials.credentials)
+    """Validate access JWT and re-check live account status and role."""
+    token_data = decode_token(credentials.credentials)
+    if token_data.get("type") != "access":
+        raise HTTPException(status_code=401, detail="Access token required.")
+    from database import get_db
+    with get_db() as cursor:
+        cursor.execute(
+            "SELECT id, role, email, department, is_active, is_suspended FROM users WHERE id = %s",
+            (token_data.get("sub"),)
+        )
+        user = cursor.fetchone()
+    if not user or user.get("is_suspended") or user.get("is_active") is False:
+        raise HTTPException(status_code=401, detail="Account is unavailable. Please sign in again.")
+    token_data.update({
+        "role": "ngo" if user["role"] == "ngo_operator" else user["role"],
+        "email": user.get("email"),
+        "department": user.get("department"),
+    })
+    return token_data
 
 
 def get_optional_current_user(credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_optional_scheme)) -> Optional[dict]:
@@ -105,9 +125,11 @@ def get_optional_current_user(credentials: Optional[HTTPAuthorizationCredentials
     if not credentials or not credentials.credentials:
         return None
     try:
-        return decode_token(credentials.credentials)
-    except Exception:
-        return None
+        return get_current_user(credentials)
+    except HTTPException as exc:
+        if exc.status_code == 401:
+            return None
+        raise
 
 
 def require_roles(*allowed_roles: str):
