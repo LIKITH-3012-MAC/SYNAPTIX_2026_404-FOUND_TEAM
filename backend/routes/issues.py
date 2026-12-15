@@ -220,9 +220,12 @@ def list_issues(
     user_dept = current_user.get("department")
 
     # Strict Role-Based Visibility
-    if role == "admin" or role == "authority":
-        # Full visibility for officials
+    if role == "admin":
         pass
+    elif role == "authority":
+        conditions.append("i.assigned_authority_id = %s")
+        params.append(current_user["sub"])
+        conditions.append("COALESCE(i.is_archived, FALSE) = FALSE")
     else:
         conditions.append("i.visibility = 'public'")
         conditions.append("COALESCE(i.is_archived, FALSE) = FALSE")
@@ -294,10 +297,12 @@ def get_issue(
               AND (
                     i.visibility = 'public'
                     OR i.reporter_id = %s
-                    OR %s IN ('admin', 'authority')
+                    OR %s = 'admin'
+                    OR (%s = 'authority' AND i.assigned_authority_id = %s)
               )
             """,
-            (issue_id, current_user["sub"], current_user.get("role", "citizen"))
+            (issue_id, current_user["sub"], current_user.get("role", "citizen"),
+             current_user.get("role", "citizen"), current_user["sub"])
         )
         row = cursor.fetchone()
 
@@ -501,17 +506,19 @@ def update_issue(
 def _require_issue_owner_or_staff(cursor, issue_id: str, current_user: dict):
     """Guard issue history/evidence endpoints against cross-user enumeration."""
     cursor.execute(
-        "SELECT reporter_id, visibility FROM issues WHERE id = %s",
+        "SELECT reporter_id, visibility, assigned_authority_id FROM issues WHERE id = %s",
         (issue_id,)
     )
     issue = cursor.fetchone()
     if not issue:
         raise HTTPException(status_code=404, detail="Issue not found.")
     role = current_user.get("role")
-    if role in ("admin", "authority"):
+    if role == "admin":
+        return issue
+    if role == "authority" and str(issue.get("assigned_authority_id")) == current_user.get("sub"):
         return issue
     if str(issue["reporter_id"]) != current_user.get("sub"):
-        raise HTTPException(status_code=403, detail="You can only access evidence for your own issues.")
+        raise HTTPException(status_code=403, detail="You can only access evidence for your own or assigned issues.")
     return issue
 
 
