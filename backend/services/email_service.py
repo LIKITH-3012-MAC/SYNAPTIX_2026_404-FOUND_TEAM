@@ -170,14 +170,14 @@ def dispatch_email_task(to_email: str, subject: str, html_content: str,
     except Exception as e:
         error_msg = str(e)
         print("[EMAIL-FAILURE] Resend provider rejected the email request.")
-        traceback.print_exc()
+        logger.exception("Email provider dispatch failed.")
         _log_email_attempt(log_id, to_email, subject, "failed", error=error_msg, issue_id=issue_id)
 
 # ── Templates & Wrappers ─────────────────────────
 
 def send_verification_otp_email(background_tasks, to_email: str, otp: str):
     """Non-blocking OTP send."""
-    subject = f"Your RESOLVIT Verification Code: {otp}"
+    subject = "Your RESOLVIT verification code"
     html = _get_premium_shell(
         title="Verify your identity",
         body=f"""
