@@ -14,6 +14,7 @@ from psycopg2.extras import Json
 
 from database import get_db
 from auth import require_roles
+from core.security import limiter
 from models import DataResponse, MessageResponse
 
 router = APIRouter()
@@ -164,6 +165,7 @@ DATASETS = {
 # ─────────────────────────────────────────────────────────────
 
 @router.get("/csv")
+@limiter.limit("5/hour")
 def export_csv(
     request: Request,
     type: str = Query(..., description="Type of dataset to export"),
