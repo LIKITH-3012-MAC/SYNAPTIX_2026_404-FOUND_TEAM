@@ -446,8 +446,10 @@ def create_volunteer(payload: VolunteerCreate, current_user: dict = Depends(requ
                 (current_user["sub"], current_user["role"], "volunteer_created", "volunteer", vol["id"])
             )
             return {"success": True, "volunteer": vol}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=500, detail="Unable to create volunteer record.")
 
 
 # ═══════════════════════════════════════════════════════════════════
