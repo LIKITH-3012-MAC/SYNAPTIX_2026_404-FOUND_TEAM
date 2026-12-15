@@ -305,7 +305,7 @@ def login(request: Request, payload: UserLogin):
     with get_db() as cursor:
         cursor.execute(
             """
-            SELECT id, email, password_hash, role, username, department, is_suspended, auth_provider, token_version
+            SELECT id, email, password_hash, role, username, department, is_suspended, is_active, auth_provider, token_version
             FROM users WHERE email = %s
             """,
             (email,)
@@ -316,9 +316,9 @@ def login(request: Request, payload: UserLogin):
         print("[AUTH-TRACE] Password login rejected.")
         raise HTTPException(status_code=401, detail="Invalid email or password.")
 
-    if user["is_suspended"]:
-        print("[AUTH-TRACE] Suspended account login rejected.")
-        raise HTTPException(status_code=403, detail="Your account has been suspended.")
+    if user["is_suspended"] or user.get("is_active") is False:
+        print("[AUTH-TRACE] Inactive account login rejected.")
+        raise HTTPException(status_code=403, detail="Your account is unavailable.")
 
     if user["auth_provider"] != "database":
         print("[AUTH-TRACE] Password login rejected for external identity provider.")
