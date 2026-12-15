@@ -169,7 +169,7 @@ def dispatch_email_task(to_email: str, subject: str, html_content: str,
             
     except Exception as e:
         error_msg = str(e)
-        print(f"[EMAIL-FAILURE] ✗ RESEND_FAILED: {error_msg}")
+        print("[EMAIL-FAILURE] Resend provider rejected the email request.")
         traceback.print_exc()
         _log_email_attempt(log_id, to_email, subject, "failed", error=error_msg, issue_id=issue_id)
 
