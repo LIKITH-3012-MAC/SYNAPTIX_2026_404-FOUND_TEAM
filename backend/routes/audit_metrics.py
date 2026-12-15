@@ -32,11 +32,16 @@ def get_audit_log(
         raise HTTPException(status_code=404, detail="Issue not found.")
 
     role = current_user.get("role")
-    user_dept = current_user.get("department")
-
-    # Access Control: Citizens only see audit logs for their own issues
-    if role not in ("admin", "authority") and str(issue["reporter_id"]) != current_user["sub"]:
-        raise HTTPException(status_code=403, detail="Access denied. You can only view audit logs for your own issues.")
+    if role == "authority":
+        with get_db() as cursor:
+            cursor.execute(
+                "SELECT 1 FROM issues WHERE id = %s AND assigned_authority_id = %s",
+                (issue_id, current_user["sub"])
+            )
+            if not cursor.fetchone():
+                raise HTTPException(status_code=403, detail="You can only view audit logs for issues assigned to you.")
+    elif role != "admin" and str(issue["reporter_id"]) != current_user["sub"]:
+        raise HTTPException(status_code=403, detail="You can only view audit logs for your own issues.")
 
     chain = get_audit_chain(issue_id)
     integrity = verify_chain_integrity(issue_id)
@@ -98,12 +103,13 @@ def get_platform_summary(current_user: dict = Depends(get_current_user)):
     where_clause = ""
     params = []
 
-    if role == "admin" or role == "authority":
-        # Officials see everything
+    if role == "admin":
         where_clause = ""
         params = []
+    elif role == "authority":
+        where_clause = "WHERE assigned_authority_id = %s"
+        params = [current_user["sub"]]
     else:
-        # Citizens see only their own stats
         where_clause = "WHERE reporter_id = %s"
         params = [current_user["sub"]]
 
@@ -127,10 +133,12 @@ def get_platform_summary(current_user: dict = Depends(get_current_user)):
         stats = dict(cursor.fetchone())
 
         auth_query = "SELECT COUNT(*) AS total_authorities FROM users WHERE role = 'authority' AND is_active = true"
-        if role == "authority" and user_dept:
+        auth_params = []
+        if role == "authority" and current_user.get("department"):
             auth_query += " AND department = %s"
-        
-        cursor.execute(auth_query, params if "department = %s" in auth_query else [])
+            auth_params = [current_user["department"]]
+
+        cursor.execute(auth_query, auth_params)
         auth_count = cursor.fetchone()
 
         cursor.execute(
