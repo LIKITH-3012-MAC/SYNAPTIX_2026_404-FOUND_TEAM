@@ -4,6 +4,7 @@ JWT token management + bcrypt password hashing
 """
 import os
 import bcrypt
+import httpx
 from datetime import datetime, timedelta
 from typing import Optional
 from jose import JWTError, jwt
@@ -78,6 +79,39 @@ def create_signup_token(email: str) -> str:
         "exp": datetime.utcnow() + timedelta(minutes=SIGNUP_TOKEN_EXPIRE_MINUTES)
     }
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+
+
+def verify_auth0_id_token(id_token: str) -> dict:
+    """Verify an Auth0-issued OIDC ID token against the tenant JWKS."""
+    domain = os.getenv("AUTH0_DOMAIN", "").strip().removeprefix("https://").removeprefix("http://").rstrip("/")
+    audience = os.getenv("AUTH0_AUDIENCE", "").strip()
+    if not domain or not audience:
+        raise HTTPException(status_code=503, detail="OAuth sign-in is not configured on the server.")
+    try:
+        header = jwt.get_unverified_header(id_token)
+        if header.get("alg") != "RS256" or not header.get("kid"):
+            raise ValueError("Unsupported ID token signing algorithm.")
+        response = httpx.get(f"https://{domain}/.well-known/jwks.json", timeout=5.0)
+        response.raise_for_status()
+        jwks = response.json().get("keys", [])
+        key = next((item for item in jwks if item.get("kid") == header["kid"]), None)
+        if not key:
+            raise ValueError("Signing key not found.")
+        claims = jwt.decode(
+            id_token,
+            key,
+            algorithms=["RS256"],
+            audience=audience,
+            issuer=f"https://{domain}/",
+            options={"require_exp": True, "require_iat": True, "require_sub": True},
+        )
+        if not claims.get("email") or claims.get("email_verified") is not True:
+            raise ValueError("A verified email address is required.")
+        return claims
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=401, detail="OAuth identity token is invalid or expired.")
 
 
 def decode_token(token: str) -> dict:
