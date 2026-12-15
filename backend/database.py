@@ -43,7 +43,7 @@ def init_pool():
     """Initialize PostgreSQL connection pool."""
     global _pool
     if _pool is None:
-        print(f"[DB DEBUG] Initializing pool with DSN: {DATABASE_URL}")
+        print("[DB] Initializing PostgreSQL connection pool.")
         _pool = pool.ThreadedConnectionPool(
             minconn=1,
             maxconn=20,
@@ -71,28 +71,29 @@ def get_db():
     connection_pool = init_pool()
     conn = connection_pool.getconn()
 
+    cursor = None
+    broken = False
     try:
         conn.autocommit = False
-        try:
-            conn.set_session(readonly=False)
-        except Exception:
-            pass
-        
         cursor = conn.cursor()
-        
-        try:
-            cursor.execute("SET default_transaction_read_only = off; SET transaction_read_only = off;")
-        except Exception:
-            pass
-            
         yield cursor
         conn.commit()
-    except Exception as e:
+    except Exception:
         conn.rollback()
-        raise e
+        raise
     finally:
-        cursor.close()
-        connection_pool.putconn(conn)
+        if cursor is not None:
+            try:
+                cursor.close()
+            except Exception:
+                broken = True
+        try:
+            connection_pool.putconn(conn, close=broken or bool(conn.closed))
+        except Exception:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 
